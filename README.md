@@ -1,6 +1,6 @@
 # text-swap
 
-本機換圖中文字。拖圖進網頁 → macOS Vision 偵測字框 → 點框填新字 → 只把框起來的區塊交給 Qwen-Image-2.1-Turbo（mflux 4-bit）重畫，貼回原圖。
+本機換圖中文字。拖圖進網頁 → macOS Vision 偵測字框 → 點框填新字 → 只把框起來的區塊交給 Qwen-Image-2.1-Turbo（mflux 8-bit）重畫，貼回原圖。
 
 啟動：`swaptext`（~/.local/bin/swaptext），開 http://localhost:5197
 

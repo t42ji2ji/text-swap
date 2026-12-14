@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.expanduser('~/Library/Caches/text-swap')
 MFLUX = os.path.expanduser('~/.local/bin/mflux-generate-qwen-2.1-edit')
 MODEL = (glob.glob(os.path.expanduser(
-    '~/.cache/huggingface/hub/models--OsaurusAI--Qwen-Image-2.1-Turbo-mflux-4bit/snapshots/*')) or [''])[0]
+    '~/.cache/huggingface/hub/models--OsaurusAI--Qwen-Image-2.1-Turbo-mflux-8bit/snapshots/*')) or [''])[0]
 PORT = int(os.environ.get('PORT', 5197))
 TARGET_AREA = 1024 * 1024
 jobs = {}
