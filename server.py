@@ -1,8 +1,10 @@
 """換字網頁：拖圖 → Vision 抓字框 → 點框填新字 → 只重畫那幾塊，貼回原圖。"""
 import json, os, re, subprocess, threading, time, uuid, glob
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+import importlib.util
 import numpy as np
-from PIL import Image, ImageOps, ImageDraw
+import opencc
+from PIL import Image, ImageOps, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.expanduser('~/Library/Caches/text-swap')
@@ -52,7 +54,12 @@ def models_info():
         out.append({'id': mid, 'label': label, 'gb': gb, 'ready': bool(model_path(repo)) and d.get('state') != 'running',
                     'downloading': d.get('state') == 'running', 'error': d.get('error'),
                     'progress': min(1, model_bytes(repo) / (gb * 1e9))})
-    return {'default': DEFAULT_MODEL, 'models': out}
+    ocrs = []
+    for oid, label, files, mb in OCRS:
+        d = downloads.get(oid, {})
+        ocrs.append({'id': oid, 'label': label, 'gb': round(mb / 1000, 2), 'ready': ocr_ready(oid) and d.get('state') != 'running',
+                     'downloading': d.get('state') == 'running', 'error': d.get('error'), 'progress': 0})
+    return {'default': DEFAULT_MODEL, 'models': out, 'ocr_default': DEFAULT_OCR, 'ocrs': ocrs}
 
 
 def download(mid):
@@ -76,14 +83,88 @@ def load_image(src, dst):
     return im.size
 
 
-def ocr(path):
+def vision(path):
+    """macOS Vision：快，用來判斷讀字方向。"""
     out = subprocess.run([os.path.join(HERE, 'ocr'), path], check=True, capture_output=True, text=True).stdout
     return json.loads(out)
 
 
-def upright(path):
-    """照 Vision 字框的讀字方向把圖轉正（照片常是橫拍的證件、文件），回傳尺寸與轉正後的字框。"""
-    boxes = ocr(path)
+RAPID_MODELS = os.path.join(importlib.util.find_spec('rapidocr').submodule_search_locations[0], 'models')
+OCRS = [  # id, 選單文字, 需要的模型檔, 大小 MB
+    ('vision', 'Vision · Mac 內建', [], 0),
+    ('v6-small', 'PP-OCRv6 small · 最快', ['PP-OCRv6_det_small.onnx', 'PP-OCRv6_rec_small.onnx'], 31),
+    ('v6-medium', 'PP-OCRv6 medium', ['PP-OCRv6_det_medium.onnx', 'PP-OCRv6_rec_medium.onnx'], 139),
+    ('v5-server', 'PP-OCRv5 server · 較慢', ['ch_PP-OCRv5_det_server.onnx', 'ch_PP-OCRv5_rec_server.onnx'], 173),
+]
+DEFAULT_OCR = 'v6-small'
+_engines = {}
+_engine_lock = threading.Lock()
+_s2tw, _t2s = opencc.OpenCC('s2tw'), opencc.OpenCC('t2s')
+
+
+def ocr_ready(oid):
+    files = next(o[2] for o in OCRS if o[0] == oid)
+    return all(os.path.exists(os.path.join(RAPID_MODELS, f)) for f in files)
+
+
+def engine(oid):
+    """RapidOCR 引擎；模型檔不在時，建立引擎會自動下載。"""
+    with _engine_lock:
+        if oid not in _engines:
+            from rapidocr import RapidOCR, OCRVersion, ModelType, LangDet, LangRec
+            if oid == 'v5-server':
+                p = {'Det.ocr_version': OCRVersion.PPOCRV5, 'Rec.ocr_version': OCRVersion.PPOCRV5,
+                     'Det.model_type': ModelType.SERVER, 'Rec.model_type': ModelType.SERVER,
+                     'Det.lang_type': LangDet.CH, 'Rec.lang_type': LangRec.CH}
+            else:
+                size = ModelType.SMALL if oid == 'v6-small' else ModelType.MEDIUM
+                p = {'Det.ocr_version': OCRVersion.PPOCRV6, 'Rec.ocr_version': OCRVersion.PPOCRV6,
+                     'Det.model_type': size, 'Rec.model_type': size,
+                     'Det.lang_type': LangDet.CH, 'Rec.lang_type': LangRec.CHINESE_CHT}
+            _engines[oid] = RapidOCR(params=p)
+        return _engines[oid]
+
+
+def ocr(path, oid=DEFAULT_OCR):
+    """回傳 0–1 座標的軸對齊字框。"""
+    if oid == 'vision' or not ocr_ready(oid):
+        return vision(path)
+    eng = engine(oid)
+    with _engine_lock:
+        r = eng(path)
+    W, H = Image.open(path).size
+    boxes = []
+    for pts, text, conf in zip(r.boxes if r.boxes is not None else [], r.txts or [], r.scores or []):
+        xs, ys = [float(p[0]) for p in pts], [float(p[1]) for p in pts]
+        boxes.append({'text': text, 'conf': float(conf), 'x': min(xs) / W, 'y': min(ys) / H,
+                      'w': (max(xs) - min(xs)) / W, 'h': (max(ys) - min(ys)) / H})
+    # PP-OCR 繁簡共用字典，繁體圖上偶爾吐出簡體字（性别、统一编号）；整張以繁體為主才轉回繁體
+    alltext = ''.join(b['text'] for b in boxes)
+    trad = sum(a != b for a, b in zip(alltext, _t2s.convert(alltext)))
+    simp = sum(a != b for a, b in zip(alltext, _s2tw.convert(alltext)))
+    if trad > simp:
+        for b in boxes:
+            b['text'] = _s2tw.convert(b['text'])
+    return boxes
+
+
+def download_ocr(oid):
+    try:
+        _engines.pop(oid, None)
+        sample = os.path.join(WORK, 'sample.png')  # 要有字，認字模型才會被載入
+        im = Image.new('RGB', (240, 80), 'white')
+        ImageDraw.Draw(im).text((20, 10), '測試', fill='black',
+                                font=ImageFont.truetype('/System/Library/Fonts/STHeiti Medium.ttc', 48))
+        im.save(sample)
+        engine(oid)(sample)  # 模型檔在第一次辨識時才下載
+        downloads[oid] = {'state': 'done'}
+    except Exception as ex:
+        downloads[oid] = {'state': 'error', 'error': str(ex)[-300:]}
+
+
+def upright(path, oid=DEFAULT_OCR):
+    """照 Vision 字框的讀字方向把圖轉正（照片常是橫拍的證件、文件），回傳尺寸與轉正後的 PP-OCR 字框。"""
+    boxes = vision(path)
     dx = sum(b['dx'] * len(b['text']) for b in boxes)
     dy = sum(b['dy'] * len(b['text']) for b in boxes)
     if abs(dx) >= abs(dy):
@@ -94,8 +175,7 @@ def upright(path):
     if deg and boxes:
         im = im.rotate(deg, expand=True)
         im.save(path)
-        boxes = ocr(path)
-    return im.size, boxes
+    return im.size, ocr(path, oid)
 
 
 def plan(W, H, edits):
@@ -148,7 +228,7 @@ def prompt_for(edits):
     return '；'.join(parts) + '。保持原本的字體、顏色、大小、粗細和排版，其他部分完全不變。'
 
 
-def run_job(jid, src, edits, model):
+def run_job(jid, src, edits, model, oid):
     j = jobs[jid]
     try:
         base = Image.open(src).convert('RGB')
@@ -191,7 +271,7 @@ def run_job(jid, src, edits, model):
         out.paste(merged, (cx0, cy0))
         rid = uuid.uuid4().hex[:8]
         out.save(os.path.join(WORK, rid + '.png'))
-        j.update(state='done', result=rid, size=[W, H], boxes=ocr(os.path.join(WORK, rid + '.png')))
+        j.update(state='done', result=rid, size=[W, H], boxes=ocr(os.path.join(WORK, rid + '.png'), oid))
     except Exception as ex:
         j.update(state='error', error=str(ex))
 
@@ -237,13 +317,18 @@ class H(BaseHTTPRequestHandler):
                 open(raw, 'wb').write(self.body())
                 dst = os.path.join(WORK, iid + '.png')
                 load_image(raw, dst)
-                size, boxes = upright(dst)
+                size, boxes = upright(dst, self.headers.get('X-OCR', DEFAULT_OCR))
                 return self.send(200, {'id': iid, 'size': size, 'boxes': boxes})
             if m := re.fullmatch(r'/download/([\w-]+)', self.path):
-                if any(x[0] == m[1] for x in MODELS) and downloads.get(m[1], {}).get('state') != 'running':
+                target = download if any(x[0] == m[1] for x in MODELS) else download_ocr if any(x[0] == m[1] for x in OCRS) else None
+                if target and downloads.get(m[1], {}).get('state') != 'running':
                     downloads[m[1]] = {'state': 'running'}
-                    threading.Thread(target=download, args=(m[1],), daemon=True).start()
+                    threading.Thread(target=target, args=(m[1],), daemon=True).start()
                 return self.send(200, models_info())
+            if self.path == '/reocr':
+                req = json.loads(self.body())
+                path = os.path.join(WORK, re.sub(r'\W', '', req['id']) + '.png')
+                return self.send(200, {'boxes': ocr(path, req.get('ocr', DEFAULT_OCR))})
             if self.path == '/swap':
                 req = json.loads(self.body())
                 edits = [e for e in req['edits'] if e['new'].strip()]
@@ -255,7 +340,7 @@ class H(BaseHTTPRequestHandler):
                 jid = uuid.uuid4().hex[:8]
                 jobs[jid] = {'state': 'queued'}
                 threading.Thread(target=run_job, daemon=True,
-                                 args=(jid, os.path.join(WORK, req['id'] + '.png'), edits, model)).start()
+                                 args=(jid, os.path.join(WORK, req['id'] + '.png'), edits, model, req.get('ocr', DEFAULT_OCR))).start()
                 return self.send(200, {'job': jid})
         except Exception as ex:
             return self.send(500, {'error': str(ex)})

@@ -33,7 +33,7 @@
   #edits .n { color:var(--ok); }
   #edits .x { grid-row:span 2; align-self:center; background:none; border:none; color:var(--dim); padding:2px 6px; }
   select { width:100%; background:#111; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font-size:13px; }
-  #dlRow { display:flex; flex-direction:column; gap:6px; }
+  .dlrow { display:flex; flex-direction:column; gap:6px; }
   .bar { height:6px; background:#111; border-radius:3px; overflow:hidden; }
   .bar div { height:100%; width:0; background:var(--acc); transition:width .4s; }
   #bar { height:6px; background:#111; border-radius:3px; overflow:hidden; }
@@ -58,9 +58,12 @@
   <input type="file" id="file" accept="image/*,.heic,.heif" hidden>
 </main>
 <aside>
-  <h2>模型</h2>
+  <h2>文字辨識</h2>
+  <select id="ocr"></select>
+  <div id="ocrDlRow" class="dlrow" hidden><span class="hint"></span><div class="bar"><div></div></div></div>
+  <h2>換字模型</h2>
   <select id="model"></select>
-  <div id="dlRow" hidden><span id="dlText" class="hint"></span><div id="dlBar" class="bar"><div></div></div></div>
+  <div id="dlRow" class="dlrow" hidden><span class="hint"></span><div class="bar"><div></div></div></div>
   <h2>要換的字</h2>
   <ul id="edits"></ul>
   <div class="hint" id="empty">點圖上的框填新字；沒框到的字，在圖上拖曳畫框。</div>
@@ -80,45 +83,61 @@ let edits = new Map();   // key → {x,y,w,h,old,new}
 let editing = null;
 let busy = false;
 
-// ---- 模型 ----
-let models = [];
+// ---- 模型與文字辨識（兩個下拉選單同一套：沒下載的先問）----
+let info = {};
+const pickers = [
+  { sel:'#ocr', list:'ocrs', def:'ocr_default', store:'ocr', row:'#ocrDlRow', onPick:() => reocr() },
+  { sel:'#model', list:'models', def:'default', store:'model', row:'#dlRow', onPick:() => {} },
+];
 async function loadModels() {
-  const j = await (await fetch('/models')).json();
-  models = j.models;
-  const sel = $('#model'), keep = sel.value || localStorage.model || j.default;
-  sel.innerHTML = '';
-  for (const m of models) {
-    const o = document.createElement('option');
-    o.value = m.id;
-    o.textContent = m.label + (m.ready ? '' : m.downloading ? '（下載中）' : '（未下載 ' + m.gb + 'GB）');
-    sel.append(o);
+  info = await (await fetch('/models')).json();
+  for (const p of pickers) {
+    const sel = $(p.sel), keep = sel.value || localStorage[p.store] || info[p.def];
+    sel.innerHTML = '';
+    for (const m of info[p.list]) {
+      const o = document.createElement('option');
+      o.value = m.id;
+      o.textContent = m.label + (m.ready ? '' : m.downloading ? '（下載中）' : '（未下載 ' + (m.gb >= 1 ? m.gb + 'GB' : Math.round(m.gb * 1000) + 'MB') + '）');
+      sel.append(o);
+    }
+    sel.value = info[p.list].some(m => m.id === keep) ? keep : info[p.def];
+    pickerUI(p);
   }
-  sel.value = models.some(m => m.id === keep) ? keep : j.default;
-  modelUI();
-  if (models.some(m => m.downloading)) setTimeout(loadModels, 3000);
-}
-function modelUI() {
-  const m = models.find(m => m.id === $('#model').value);
-  localStorage.model = m.id;
-  $('#dlRow').hidden = m.ready || !(m.downloading || m.error);
-  $('#dlText').textContent = m.downloading ? '下載中 ' + Math.round(m.progress * 100) + '%' : '下載失敗：' + (m.error || '');
-  $('#dlBar div').style.width = m.progress * 100 + '%';
+  if ([...info.models, ...info.ocrs].some(m => m.downloading)) setTimeout(loadModels, 3000);
   if (cur) render();
 }
-$('#model').onchange = async () => {
-  const m = models.find(m => m.id === $('#model').value);
+const picked = p => info[p.list].find(m => m.id === $(p.sel).value);
+function pickerUI(p) {
+  const m = picked(p);
+  const was = localStorage[p.store];
+  localStorage[p.store] = m.id;
+  const row = $(p.row);
+  row.hidden = m.ready || !(m.downloading || m.error);
+  row.querySelector('.hint').textContent = m.downloading ? '下載中' + (m.progress ? ' ' + Math.round(m.progress * 100) + '%' : '…') : '下載失敗：' + (m.error || '');
+  row.querySelector('.bar div').style.width = (m.downloading && !m.progress ? 100 : m.progress * 100) + '%';
+  if (m.ready && ((was && was !== m.id) || p.pending === m.id)) { p.pending = null; p.onPick(); }
+}
+for (const p of pickers) $(p.sel).onchange = async () => {
+  const m = picked(p);
   if (!m.ready && !m.downloading) {
-    if (!confirm('「' + m.label + '」還沒下載（' + m.gb + 'GB），要現在下載嗎？')) {
-      $('#model').value = localStorage.model;
+    if (!confirm('「' + m.label + '」還沒下載（' + (m.gb >= 1 ? m.gb + 'GB' : Math.round(m.gb * 1000) + 'MB') + '），要現在下載嗎？')) {
+      $(p.sel).value = localStorage[p.store];
       return;
     }
+    p.pending = m.id;
     await fetch('/download/' + m.id, { method:'POST' });
-    $('#model').value = m.id;
     return loadModels();
   }
-  modelUI();
+  pickerUI(p);
 };
-const modelReady = () => models.find(m => m.id === $('#model').value)?.ready;
+const modelReady = () => info.models && picked(pickers[1]).ready;
+const ocrId = () => info.ocrs && picked(pickers[0]).ready ? $('#ocr').value : 'vision';
+async function reocr() {
+  if (!cur || busy) return;
+  status('重新辨識…');
+  const j = await (await fetch('/reocr', { method:'POST', body:JSON.stringify({ id:cur.id, ocr:ocrId() }) })).json();
+  cur.boxes = j.boxes; edits.clear(); render(); status('');
+}
 
 // ---- 上傳 ----
 const pickFile = () => $('#file').click();
@@ -134,7 +153,7 @@ addEventListener('drop', e => {
 async function upload(f) {
   status('讀取中…');
   fileName = f.name.replace(/\.[^.]+$/, '');
-  const r = await fetch('/upload', { method:'POST', headers:{ 'X-Filename': encodeURIComponent(f.name) }, body:f });
+  const r = await fetch('/upload', { method:'POST', headers:{ 'X-Filename': encodeURIComponent(f.name), 'X-OCR': ocrId() }, body:f });
   const j = await r.json();
   if (!r.ok) return status(j.error, true);
   history = []; original = j.id; edits.clear();
@@ -180,7 +199,7 @@ function render() {
   }
   $('#empty').style.display = edits.size ? 'none' : '';
   $('#go').disabled = busy || !edits.size || !modelReady();
-  $('#model').disabled = busy;
+  $('#model').disabled = $('#ocr').disabled = busy;
 }
 
 // ---- 拖曳畫框（沒偵測到的字）----
@@ -247,7 +266,7 @@ el.addEventListener('keydown', e => {
 $('#go').onclick = async () => {
   busy = true; render(); closePop();
   status('送出…'); bar(0);
-  const r = await fetch('/swap', { method:'POST', body:JSON.stringify({ id:cur.id, model:$('#model').value, edits:[...edits.values()] }) });
+  const r = await fetch('/swap', { method:'POST', body:JSON.stringify({ id:cur.id, model:$('#model').value, ocr:ocrId(), edits:[...edits.values()] }) });
   const j = await r.json();
   if (!r.ok) { busy = false; render(); return status(j.error, true); }
   poll(j.job);

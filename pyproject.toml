@@ -1,0 +1,12 @@
+[project]
+name = "text-swap"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "pillow",
+    "numpy",
+    "huggingface_hub",
+    "rapidocr",
+    "onnxruntime",
+    "opencc-python-reimplemented",
+]
