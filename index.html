@@ -13,6 +13,7 @@
   body.dragging #drop, body.dragging #stage { outline:3px solid var(--acc); outline-offset:6px; }
   #stage { position:relative; display:none; user-select:none; transform-origin:0 0; }
   main.panning, main.panning * { cursor:grab !important; }
+  #fx { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; display:none; }
   #loading { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:rgba(23,23,26,.72); color:var(--fg); font-size:15px; z-index:10; }
   #loading[hidden] { display:none; }
   .spin { width:34px; height:34px; border:3px solid var(--line); border-top-color:var(--acc); border-radius:50%; animation:spin .8s linear infinite; }
@@ -53,7 +54,7 @@
 <body>
 <main>
   <div id="drop">拖圖片進來<br><span class="hint">JPG / PNG / HEIC</span></div>
-  <div id="stage"><img id="img"><div id="draft"></div></div>
+  <div id="stage"><img id="img"><canvas id="fx"></canvas><div id="draft"></div></div>
   <div id="loading" hidden><div class="spin"></div><span></span></div>
   <div id="pop">
     <div class="old"></div>
@@ -267,7 +268,18 @@ addEventListener('mousemove', e => {
 addEventListener('mouseup', () => {
   if (!start) return;
   const b = start.box; start = null; $('#draft').style.display = 'none';
-  if (b && b.w > 0.01 && b.h > 0.01) openPop('m' + Date.now(), { ...b, text:'' });
+  if (!b || b.w <= 0.01 || b.h <= 0.01) return;
+  // 圈住幾個辨識框：合成一個項目，原文照左到右接起來
+  const hit = cur.boxes.map((o, i) => ({ ...o, key:'d' + i }))
+    .filter(o => o.x + o.w / 2 > b.x && o.x + o.w / 2 < b.x + b.w && o.y + o.h / 2 > b.y && o.y + o.h / 2 < b.y + b.h)
+    .sort((p, q) => p.x - q.x);
+  if (hit.length) {
+    const x0 = Math.min(...hit.map(o => o.x)), y0 = Math.min(...hit.map(o => o.y));
+    const x1 = Math.max(...hit.map(o => o.x + o.w)), y1 = Math.max(...hit.map(o => o.y + o.h));
+    hit.forEach(o => edits.delete(o.key));
+    const chars = hit.flatMap(o => o.chars || (o.text.length === 1 ? [{ x:o.x, y:o.y, w:o.w, h:o.h }] : []));
+    openPop('m' + Date.now(), { x:x0, y:y0, w:x1 - x0, h:y1 - y0, text:hit.map(o => o.text).join(''), chars:chars.length === hit.map(o => o.text).join('').length ? chars : undefined });
+  } else openPop('m' + Date.now(), { ...b, text:'' });
 });
 
 // ---- 編輯框 ----
@@ -309,12 +321,85 @@ el.addEventListener('keydown', e => {
 }
 
 // ---- 換字 ----
+// ---- 合成中的 shader：框起來的區塊像擴散模型去噪一樣，從粗雜訊慢慢收斂；進度越後面格子越細 ----
+const fx = (() => {
+  const cv = $('#fx'), gl = cv.getContext('webgl', { premultipliedAlpha:false });
+  if (!gl) return { start(){}, progress(){}, stop(){} };
+  const vs = 'attribute vec2 p; varying vec2 uv; void main(){ uv = p * 0.5 + 0.5; uv.y = 1.0 - uv.y; gl_Position = vec4(p, 0.0, 1.0); }';
+  const fs = `precision highp float;
+varying vec2 uv;
+uniform vec2 res; uniform float t, prog, fade; uniform int n; uniform vec4 rects[8];
+float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
+float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int k = 0; k < 5; k++){ v += a * noise(p); p *= 2.03; a *= 0.5; } return v; }
+float sdBox(vec2 p, vec2 b, float r){ vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
+void main(){
+  vec2 px = uv * res;
+  float d = 1e9; vec4 R = vec4(0);
+  for (int i = 0; i < 8; i++){ if (i >= n) break;
+    vec4 r = rects[i] * vec4(res, res); float pad = r.w * 0.25 + 6.0;
+    float di = sdBox(px - (r.xy + r.zw * 0.5), r.zw * 0.5 + pad, 10.0);
+    if (di < d){ d = di; R = r; } }
+  if (d > 24.0) { gl_FragColor = vec4(0); return; }
+  float inside = 1.0 - smoothstep(-6.0, 0.0, d);
+  float cell = mix(18.0, 2.0, prog);                    // 去噪：格子由粗到細
+  vec2 q = floor(px / cell) * cell;
+  float flow = fbm(q * 0.018 + vec2(0.0, -t * 0.35)) ;
+  float grain = h(q + floor(t * 12.0));
+  float v = mix(grain, flow, 0.55 + 0.4 * prog);
+  vec3 amber = vec3(1.0, 0.69, 0.13), cyan = vec3(0.2, 0.85, 1.0), violet = vec3(0.55, 0.3, 1.0);
+  vec3 col = mix(violet, cyan, smoothstep(0.25, 0.6, v));
+  col = mix(col, amber, smoothstep(0.62, 0.9, v));
+  float sweep = fract(t * 0.45);                         // 掃描線
+  float sx = (px.x - R.x + R.w * 0.25) / (R.z + R.w * 0.5);
+  float bx = (sx - sweep) * 18.0;
+  float beam = exp(-bx * bx);
+  col += beam * vec3(1.0, 0.9, 0.7);
+  float edge = exp(-abs(d) * 0.35) * (0.6 + 0.4 * sin(t * 4.0 + px.x * 0.05));   // 邊框光暈
+  float a = inside * (0.78 - 0.38 * prog) * (0.75 + 0.25 * v) + beam * inside * 0.35;
+  vec3 c = col * inside + amber * edge;
+  gl_FragColor = vec4(c, clamp(a + edge * 0.8, 0.0, 1.0) * fade);
+}`;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s)); return s; };
+  const pr = gl.createProgram();
+  gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr); gl.useProgram(pr);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const U = k => gl.getUniformLocation(pr, k);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  let raf = 0, t0 = 0, prog = 0, shown = 0, fade = 1, fading = false, rects = [];
+  function frame(now) {
+    const dpr = devicePixelRatio || 1, w = $('#img').clientWidth, hh = $('#img').clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(hh * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hh * dpr); }
+    gl.viewport(0, 0, cv.width, cv.height);
+    shown += (prog - shown) * 0.05;
+    if (fading) { fade -= 0.025; if (fade <= 0) return stopNow(); }
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform2f(U('res'), cv.width, cv.height); gl.uniform1f(U('t'), (now - t0) / 1000);
+    gl.uniform1f(U('prog'), shown); gl.uniform1f(U('fade'), fade); gl.uniform1i(U('n'), rects.length);
+    const arr = new Float32Array(32); rects.forEach((r, i) => arr.set([r.x, r.y, r.w, r.h], i * 4));
+    gl.uniform4fv(U('rects'), arr);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    raf = requestAnimationFrame(frame);
+  }
+  function stopNow() { cancelAnimationFrame(raf); raf = 0; cv.style.display = 'none'; }
+  return {
+    start(rs) { rects = rs.slice(0, 8); prog = shown = 0; fade = 1; fading = false; cv.style.display = 'block'; t0 = performance.now(); cancelAnimationFrame(raf); raf = requestAnimationFrame(frame); },
+    progress(p) { prog = p; },
+    stop(soft) { if (!raf) return; if (soft) { prog = 1; fading = true; } else stopNow(); },
+  };
+})();
+
 $('#go').onclick = async () => {
   busy = true; render(); closePop();
+  fx.start([...edits.values()]);
   status('送出…'); bar(0);
   const r = await fetch('/swap', { method:'POST', body:JSON.stringify({ id:cur.id, model:$('#model').value, ocr:ocrId(), font:$('#font').value, strength:$('#strength').value, edits:[...edits.values()] }) });
   const j = await r.json();
-  if (!r.ok) { busy = false; render(); return status(j.error, true); }
+  if (!r.ok) { busy = false; fx.stop(); render(); return status(j.error, true); }
   poll(j.job);
 };
 async function poll(job) {
@@ -322,11 +407,12 @@ async function poll(job) {
   const t = s.elapsed ? '　' + Math.round(s.elapsed) + ' 秒' : '';
   if (s.state === 'done') {
     history.push(cur); edits.clear(); busy = false; bar(1);
+    $('#img').addEventListener('load', () => fx.stop(true), { once:true });
     show({ id:s.result, size:s.size, boxes:s.boxes });
     return status('完成' + t + (s.font ? '　字型：' + s.font : ''));
   }
-  if (s.state === 'error') { busy = false; bar(0); render(); return status(s.error, true); }
-  if (s.state === 'running') { bar(s.step / s.total); status('生成 ' + s.step + ' / ' + s.total + t); }
+  if (s.state === 'error') { busy = false; bar(0); fx.stop(); render(); return status(s.error, true); }
+  if (s.state === 'running') { bar(s.step / s.total); fx.progress(s.step / s.total); status('生成 ' + s.step + ' / ' + s.total + t); }
   else if (s.state === 'loading') status('載入模型' + t);
   else status('排隊中');
   setTimeout(() => poll(job), 1000);

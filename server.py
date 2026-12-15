@@ -155,7 +155,7 @@ def raw_ocr(path, oid):
 
 
 def merge_lines(boxes, W, H):
-    """證件上字距拉開的名字會被拆成單字框：同一行、高度相近、間距不到 1.5 個字高的「單字」框併成一個。
+    """證件上字距拉開的名字會被拆成單字框：同一行、高度相近、間距不到 2.5 個字高的「單字」框併成一個（證件字距常到 1.5 字高以上）。
     多字的框（像「姓名」這種欄位名）不併，欄位名和內容才分得開。"""
     lines = []
     for b in sorted(boxes, key=lambda b: b['x']):
@@ -164,7 +164,7 @@ def merge_lines(boxes, W, H):
             top, bot = max(b['y'], last['y']), min(b['y'] + b['h'], last['y'] + last['h'])
             h = min(b['h'], last['h'])
             gap = b['x'] - (last['x'] + last['w'])
-            if len(b['text'].strip()) == 1 and len(last['text'].strip()) == 1 and bot - top >= 0.6 * h and max(b['h'], last['h']) <= 1.6 * h and gap * W <= 1.5 * h * H:
+            if len(b['text'].strip()) == 1 and len(last['text'].strip()) == 1 and bot - top >= 0.6 * h and max(b['h'], last['h']) <= 1.6 * h and gap * W <= 2.5 * h * H:
                 g.append(b)
                 break
         else:
