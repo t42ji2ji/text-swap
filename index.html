@@ -10,7 +10,7 @@
   main { flex:1; display:flex; align-items:center; justify-content:center; overflow:hidden; padding:24px; position:relative; }
   aside { width:300px; background:var(--panel); border-left:1px solid var(--line); padding:16px; display:flex; flex-direction:column; gap:12px; }
   #drop { border:2px dashed var(--line); border-radius:12px; padding:80px 60px; color:var(--dim); text-align:center; cursor:pointer; }
-  body.dragging #drop, body.dragging #stage { outline:3px solid var(--acc); outline-offset:6px; }
+  body.dragging:not(:has(#refDrop.over)) #drop, body.dragging:not(:has(#refDrop.over)) #stage { outline:3px solid var(--acc); outline-offset:6px; }
   #stage { position:relative; display:none; user-select:none; transform-origin:0 0; }
   main.panning, main.panning * { cursor:grab !important; }
   #fx { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; display:none; }
@@ -194,11 +194,14 @@ const pickFile = () => $('#file').click();
 $('#drop').onclick = pickFile;
 $('#open').onclick = () => { if (!busy) pickFile(); };
 $('#file').onchange = e => { e.target.files[0] && upload(e.target.files[0]); e.target.value = ''; };
-addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
-addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
+const refMode = () => $('#pop').style.display === 'block' && !$('#tabImage').hidden;  // 換圖視窗開著時，拖進來的圖當參考圖
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); $('#refDrop').classList.toggle('over', refMode()); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) { document.body.classList.remove('dragging'); $('#refDrop').classList.remove('over'); } });
 addEventListener('drop', e => {
   e.preventDefault(); document.body.classList.remove('dragging');
-  const f = e.dataTransfer.files[0]; if (f && !busy) upload(f);
+  $('#refDrop').classList.remove('over');
+  const f = e.dataTransfer.files[0]; if (!f) return;
+  if (refMode()) uploadRef(f); else if (!busy) upload(f);
 });
 
 function loading(text) {
