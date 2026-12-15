@@ -7,11 +7,16 @@
   :root { --bg:#17171a; --panel:#202024; --line:#34343a; --fg:#e8e8ea; --dim:#8c8c94; --acc:#ffb020; --ok:#4cc38a; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 -apple-system,"PingFang TC",sans-serif; height:100vh; display:flex; }
-  main { flex:1; display:flex; align-items:center; justify-content:center; overflow:auto; padding:24px; position:relative; }
+  main { flex:1; display:flex; align-items:center; justify-content:center; overflow:hidden; padding:24px; position:relative; }
   aside { width:300px; background:var(--panel); border-left:1px solid var(--line); padding:16px; display:flex; flex-direction:column; gap:12px; }
   #drop { border:2px dashed var(--line); border-radius:12px; padding:80px 60px; color:var(--dim); text-align:center; cursor:pointer; }
   body.dragging #drop, body.dragging #stage { outline:3px solid var(--acc); outline-offset:6px; }
-  #stage { position:relative; display:none; user-select:none; }
+  #stage { position:relative; display:none; user-select:none; transform-origin:0 0; }
+  main.panning, main.panning * { cursor:grab !important; }
+  #loading { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:rgba(23,23,26,.72); color:var(--fg); font-size:15px; z-index:10; }
+  #loading[hidden] { display:none; }
+  .spin { width:34px; height:34px; border:3px solid var(--line); border-top-color:var(--acc); border-radius:50%; animation:spin .8s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
   #stage img { display:block; max-width:calc(100vw - 360px); max-height:calc(100vh - 48px); }
   .box { position:absolute; border:1.5px solid rgba(255,176,32,.55); border-radius:3px; cursor:pointer; }
   .box:hover { background:rgba(255,176,32,.15); border-color:var(--acc); }
@@ -49,6 +54,7 @@
 <main>
   <div id="drop">拖圖片進來<br><span class="hint">JPG / PNG / HEIC</span></div>
   <div id="stage"><img id="img"><div id="draft"></div></div>
+  <div id="loading" hidden><div class="spin"></div><span></span></div>
   <div id="pop">
     <div class="old"></div>
     <input type="text" id="oldText" placeholder="原文（辨識錯可以改）">
@@ -134,9 +140,11 @@ const modelReady = () => info.models && picked(pickers[1]).ready;
 const ocrId = () => info.ocrs && picked(pickers[0]).ready ? $('#ocr').value : 'vision';
 async function reocr() {
   if (!cur || busy) return;
-  status('重新辨識…');
-  const j = await (await fetch('/reocr', { method:'POST', body:JSON.stringify({ id:cur.id, ocr:ocrId() }) })).json();
-  cur.boxes = j.boxes; edits.clear(); render(); status('');
+  loading('重新辨識…');
+  try {
+    const j = await (await fetch('/reocr', { method:'POST', body:JSON.stringify({ id:cur.id, ocr:ocrId() }) })).json();
+    cur.boxes = j.boxes; edits.clear(); render();
+  } finally { loading(null); }
 }
 
 // ---- 上傳 ----
@@ -150,16 +158,50 @@ addEventListener('drop', e => {
   const f = e.dataTransfer.files[0]; if (f && !busy) upload(f);
 });
 
+function loading(text) {
+  $('#loading').hidden = !text;
+  $('#loading span').textContent = text || '';
+}
+
 async function upload(f) {
-  status('讀取中…');
+  loading('讀取中…'); status('');
+  $('#drop').style.display = 'none';
+  try {
   fileName = f.name.replace(/\.[^.]+$/, '');
   const r = await fetch('/upload', { method:'POST', headers:{ 'X-Filename': encodeURIComponent(f.name), 'X-OCR': ocrId() }, body:f });
   const j = await r.json();
-  if (!r.ok) return status(j.error, true);
+  if (!r.ok) { if (!cur) $('#drop').style.display = ''; return status(j.error, true); }
   history = []; original = j.id; edits.clear();
+  resetView();
   show(j);
   status(j.boxes.length ? '' : '沒偵測到字，可以在圖上拖曳畫框');
+  } finally { loading(null); }
 }
+
+// ---- 縮放與移動：滾輪以游標為中心縮放，按住空白鍵（或滑鼠中鍵）拖曳移動 ----
+let view = { s:1, tx:0, ty:0 }, space = false, pan = null;
+function applyView() { $('#stage').style.transform = 'translate(' + view.tx + 'px,' + view.ty + 'px) scale(' + view.s + ')'; }
+function resetView() { view = { s:1, tx:0, ty:0 }; applyView(); }
+$('main').addEventListener('wheel', e => {
+  if (!cur) return;
+  e.preventDefault(); closePop();
+  const r = $('#stage').getBoundingClientRect();
+  const s2 = Math.min(Math.max(view.s * Math.exp(-e.deltaY * 0.0015), 0.2), 20);
+  const qx = (e.clientX - r.left) / view.s, qy = (e.clientY - r.top) / view.s;
+  view.tx += (e.clientX - r.left) - s2 * qx; view.ty += (e.clientY - r.top) - s2 * qy;
+  view.s = s2; applyView();
+}, { passive:false });
+const typing = () => ['INPUT', 'SELECT'].includes(document.activeElement?.tagName);
+addEventListener('keydown', e => { if (e.code === 'Space' && !typing()) { e.preventDefault(); space = true; $('main').classList.add('panning'); } });
+addEventListener('keyup', e => { if (e.code === 'Space') { space = false; $('main').classList.remove('panning'); } });
+$('main').addEventListener('mousedown', e => {
+  if (!cur || !(space || e.button === 1)) return;
+  e.preventDefault(); e.stopPropagation(); closePop();
+  pan = { x:e.clientX - view.tx, y:e.clientY - view.ty };
+}, true);
+addEventListener('mousemove', e => { if (pan) { view.tx = e.clientX - pan.x; view.ty = e.clientY - pan.y; applyView(); } });
+addEventListener('mouseup', () => { pan = null; });
+$('main').addEventListener('dblclick', e => { if (e.target === $('main')) resetView(); });
 
 function show(j) {
   cur = j;

@@ -126,7 +126,12 @@ def engine(oid):
 
 
 def ocr(path, oid=DEFAULT_OCR):
-    """回傳 0–1 座標的軸對齊字框。"""
+    """回傳 0–1 座標的軸對齊字框，同一行的已合併。"""
+    W, H = Image.open(path).size
+    return merge_lines(raw_ocr(path, oid), W, H)
+
+
+def raw_ocr(path, oid):
     if oid == 'vision' or not ocr_ready(oid):
         return vision(path)
     eng = engine(oid)
@@ -146,6 +151,32 @@ def ocr(path, oid=DEFAULT_OCR):
         for b in boxes:
             b['text'] = _s2tw.convert(b['text'])
     return boxes
+
+
+def merge_lines(boxes, W, H):
+    """同一行、高度相近、間距不到 1.5 個字高的框併成一個（證件上的名字常被拆成單字）。"""
+    lines = []
+    for b in sorted(boxes, key=lambda b: b['x']):
+        for g in lines:
+            last = g[-1]
+            top, bot = max(b['y'], last['y']), min(b['y'] + b['h'], last['y'] + last['h'])
+            h = min(b['h'], last['h'])
+            gap = b['x'] - (last['x'] + last['w'])
+            if bot - top >= 0.6 * h and max(b['h'], last['h']) <= 1.6 * h and gap * W <= 1.5 * h * H:
+                g.append(b)
+                break
+        else:
+            lines.append([b])
+    out = []
+    for g in lines:
+        x0, y0 = min(b['x'] for b in g), min(b['y'] for b in g)
+        x1, y1 = max(b['x'] + b['w'] for b in g), max(b['y'] + b['h'] for b in g)
+        text = g[0]['text']
+        for b in g[1:]:
+            ascii_edge = text[-1:].isascii() and text[-1:].isalnum() and b['text'][:1].isascii() and b['text'][:1].isalnum()
+            text += (' ' if ascii_edge else '') + b['text']
+        out.append({'text': text, 'conf': min(b['conf'] for b in g), 'x': x0, 'y': y0, 'w': x1 - x0, 'h': y1 - y0})
+    return sorted(out, key=lambda b: (b['y'], b['x']))
 
 
 def download_ocr(oid):
