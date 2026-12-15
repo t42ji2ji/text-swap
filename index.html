@@ -60,7 +60,7 @@
 <aside>
   <h2>模型</h2>
   <select id="model"></select>
-  <div id="dlRow" hidden><button id="dlBtn"></button><div id="dlBar" class="bar"><div></div></div></div>
+  <div id="dlRow" hidden><span id="dlText" class="hint"></span><div id="dlBar" class="bar"><div></div></div></div>
   <h2>要換的字</h2>
   <ul id="edits"></ul>
   <div class="hint" id="empty">點圖上的框填新字；沒框到的字，在圖上拖曳畫框。</div>
@@ -100,14 +100,24 @@ async function loadModels() {
 function modelUI() {
   const m = models.find(m => m.id === $('#model').value);
   localStorage.model = m.id;
-  $('#dlRow').hidden = m.ready;
-  $('#dlBtn').disabled = m.downloading;
-  $('#dlBtn').textContent = m.downloading ? '下載中 ' + Math.round(m.progress * 100) + '%' : m.error ? '下載失敗，重試' : '下載 ' + m.gb + 'GB';
+  $('#dlRow').hidden = m.ready || !(m.downloading || m.error);
+  $('#dlText').textContent = m.downloading ? '下載中 ' + Math.round(m.progress * 100) + '%' : '下載失敗：' + (m.error || '');
   $('#dlBar div').style.width = m.progress * 100 + '%';
   if (cur) render();
 }
-$('#model').onchange = modelUI;
-$('#dlBtn').onclick = async () => { await fetch('/download/' + $('#model').value, { method:'POST' }); loadModels(); };
+$('#model').onchange = async () => {
+  const m = models.find(m => m.id === $('#model').value);
+  if (!m.ready && !m.downloading) {
+    if (!confirm('「' + m.label + '」還沒下載（' + m.gb + 'GB），要現在下載嗎？')) {
+      $('#model').value = localStorage.model;
+      return;
+    }
+    await fetch('/download/' + m.id, { method:'POST' });
+    $('#model').value = m.id;
+    return loadModels();
+  }
+  modelUI();
+};
 const modelReady = () => models.find(m => m.id === $('#model').value)?.ready;
 
 // ---- 上傳 ----
