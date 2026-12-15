@@ -8,6 +8,7 @@
 - 文字辨識：PP-OCRv6 small／medium、PP-OCRv5 server（RapidOCR），網頁下拉選，沒下載的會問；繁體圖上吐出的簡體字用 OpenCC 轉回
 - 換字模型：Qwen-Image-2.1 Turbo／標準版 4/6/8-bit，網頁下拉選，沒下載的會問；生圖由 mflux 指令（`uv tool install mflux`）執行
 - `guide.py`：照原字打底——量原字的位置、字級、顏色，抹掉原字，用比對最像的系統字型把新字畫在原位；模型只做輕度修飾（--strength），大小位置不跑
+- 換圖：有下載 FLUX.2 klein 4B（`black-forest-labs/FLUX.2-klein-4B`，Apache 2.0）就用它，M1 Pro 一次約 35 秒；它看不到遮罩，貼回時先扣掉整體色偏、只貼框內和框附近真的有變的地方。沒下載就退回 Qwen 加遮罩
 - `server.py`：上傳（HEIC 先用 sips 轉檔）、裁切、打底、呼叫 mflux、邊緣色調校正後貼回
 - `index.html`：介面。下方版本樹：每張圖一個節點，從任何一張都能再改出新分支；送出後不用等，工作在背後排隊。工作紀錄存在 ~/Library/Caches/text-swap/jobs.json
 

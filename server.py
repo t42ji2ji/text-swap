@@ -10,6 +10,12 @@ from PIL import Image, ImageOps, ImageDraw, ImageFont
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.expanduser('~/Library/Caches/text-swap')
 MFLUX = os.path.expanduser('~/.local/bin/mflux-generate-qwen-2.1-edit')
+KLEIN = os.path.expanduser('~/.local/bin/mflux-generate-flux2-edit')  # 換圖用 FLUX.2 klein 4B：M1 Pro 一次約 35 秒（Qwen 要幾分鐘）
+
+
+def klein_ready():
+    return any(os.path.exists(os.path.join(s, 'transformer', 'diffusion_pytorch_model.safetensors'))
+               for s in glob.glob(os.path.join(model_dir('black-forest-labs/FLUX.2-klein-4B'), 'snapshots', '*')))
 HUB = os.path.expanduser('~/.cache/huggingface/hub')
 MODELS = [  # id, 選單文字, repo, mflux base model, 大小 GB
     ('turbo-4', 'Turbo 4-bit · 8 步 · 約 5 分鐘', 'OsaurusAI/Qwen-Image-2.1-Turbo-mflux-4bit', 'qwen-image-2.1-turbo', 10.6),
@@ -266,6 +272,23 @@ def match_edges(src, gen, m, r):
     return gen + corr * m[..., None]
 
 
+def paste_changed(base, crop, gen_path, inner, outer, box):
+    """klein 會重畫整張裁切、整體色調飄掉：用沒變的背景量出色偏扣掉，再只貼回框內和框附近真的有變的地方。"""
+    gen = np.asarray(Image.open(gen_path).convert('RGB').resize(crop.size, Image.LANCZOS), dtype=np.float32)
+    src = np.asarray(crop, dtype=np.float32)
+    m, o = (np.asarray(x, dtype=np.float32) / 255 for x in (inner, outer))
+    d = gen - src
+    still = (1 - m) * (np.linalg.norm(d, axis=2) < 30)  # 框外、幾乎沒變的像素＝純色偏
+    R = max(8, min(crop.size) / 8)
+    gen = gen - blur(d * still[..., None], R) / np.maximum(blur(still, R), 1e-4)[..., None]
+    changed = (np.linalg.norm(gen - src, axis=2) > 18) * o
+    keep = np.maximum(m, (blur(changed, 3) > 0.2).astype(np.float32))
+    al = blur(keep, max(2, min(crop.size) / 150))[..., None]
+    out = base.copy()
+    out.paste(Image.fromarray(np.clip(gen * al + src * (1 - al), 0, 255).astype(np.uint8)), box[:2])
+    return out
+
+
 STRENGTH = {'light': 0.35, 'medium': 0.5, 'strong': 0.7}  # 修飾強度：越強越像原圖質感，但大小越可能跑掉
 
 
@@ -342,6 +365,9 @@ def run_job(jid, src, edits, model, oid, opts):
             crop = base.crop(box)
             mask = Image.new('L', crop.size, 0)
             ImageDraw.Draw(mask).rectangle(r, fill=255)
+            outer = mask.copy()  # klein 會把東西畫滿框、超出一點：框附近有變的也貼回
+            g = 0.25 * max(r[2] - r[0], r[3] - r[1])
+            ImageDraw.Draw(outer).rectangle((r[0] - g, r[1] - g, r[2] + g, r[3] + g), fill=255)
             jd = os.path.join(WORK, f"{jid}-{j['pass_no']}")
             crop.resize((tw, th), Image.LANCZOS).save(jd + '-crop.png')
             mask.resize((tw, th), Image.NEAREST).save(jd + '-mask.png')
@@ -349,10 +375,20 @@ def run_job(jid, src, edits, model, oid, opts):
             what = e.get('prompt') or '第二張圖裡的主體'
             if refs and e.get('prompt'):
                 what = f"第二張圖裡的{e['prompt']}"
-            prompt = f'把遮罩框內的區域換成{what}。透視、光線、陰影和色調要和周圍自然融合，框外完全不變。'
-            run_mflux(j, [MFLUX, *common, '--image-paths', jd + '-crop.png', *refs, '--mask-image', jd + '-mask.png',
-                          '--width', str(tw), '--height', str(th), '--prompt', prompt, '--output', jd + '-gen.png'])
-            base = paste_back(base, crop, jd + '-gen.png', mask, box)
+            if klein_ready():  # klein 看不到遮罩：框在裁切正中央，提示寫「中央」，框外靠貼回時的遮罩守住
+                what = e.get('prompt') or 'the main subject of the second image'
+                if refs and e.get('prompt'):
+                    what = f"the {e['prompt']} from the second image"
+                prompt = f'Replace the object in the center of the image with {what}. Same size and position. Keep the background and everything else exactly unchanged.'
+                run_mflux(j, [KLEIN, '--model', 'flux2-klein-4b', '-q', '4', '--compute-precision', 'float16', '--steps', '4',
+                              '--image-paths', jd + '-crop.png', *refs, '--width', str(tw), '--height', str(th),
+                              '--prompt', prompt, '--output', jd + '-gen.png'])
+                base = paste_changed(base, crop, jd + '-gen.png', mask, outer, box)
+            else:
+                prompt = f'把遮罩框內的區域換成{what}。透視、光線、陰影和色調要和周圍自然融合，框外完全不變。'
+                run_mflux(j, [MFLUX, *common, '--image-paths', jd + '-crop.png', *refs, '--mask-image', jd + '-mask.png',
+                              '--width', str(tw), '--height', str(th), '--prompt', prompt, '--output', jd + '-gen.png'])
+                base = paste_back(base, crop, jd + '-gen.png', mask, box)
         if texts:  # 換字：照原字打底，再輕度修飾
             j['pass_no'] += 1
             (cx0, cy0, cx1, cy1), (tw, th), _ = plan(W, H, texts)
