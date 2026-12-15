@@ -7,7 +7,8 @@
 - `ocr.swift`：macOS Vision，用來判斷讀字方向（也可選來辨識）。第一次用 `swiftc -O ocr.swift -o ocr` 編譯
 - 文字辨識：PP-OCRv6 small／medium、PP-OCRv5 server（RapidOCR），網頁下拉選，沒下載的會問；繁體圖上吐出的簡體字用 OpenCC 轉回
 - 換字模型：Qwen-Image-2.1 Turbo／標準版 4/6/8-bit，網頁下拉選，沒下載的會問；生圖由 mflux 指令（`uv tool install mflux`）執行
-- `server.py`：上傳（HEIC 先用 sips 轉檔）、裁切＋遮罩、呼叫 mflux、邊緣色調校正後貼回
+- `guide.py`：照原字打底——量原字的位置、字級、顏色，抹掉原字，用比對最像的系統字型把新字畫在原位；模型只做輕度修飾（--strength），大小位置不跑
+- `server.py`：上傳（HEIC 先用 sips 轉檔）、裁切、打底、呼叫 mflux、邊緣色調校正後貼回
 - `index.html`：介面
 
 Qwen-Image-2.1 授權為 Qwen Research License，僅限非商用。

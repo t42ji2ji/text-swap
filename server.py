@@ -4,6 +4,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import importlib.util
 import numpy as np
 import opencc
+import guide
 from PIL import Image, ImageOps, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -176,7 +177,10 @@ def merge_lines(boxes, W, H):
         for b in g[1:]:
             ascii_edge = text[-1:].isascii() and text[-1:].isalnum() and b['text'][:1].isascii() and b['text'][:1].isalnum()
             text += (' ' if ascii_edge else '') + b['text']
-        out.append({'text': text, 'conf': min(b['conf'] for b in g), 'x': x0, 'y': y0, 'w': x1 - x0, 'h': y1 - y0})
+        box = {'text': text, 'conf': min(b['conf'] for b in g), 'x': x0, 'y': y0, 'w': x1 - x0, 'h': y1 - y0}
+        if len(g) > 1:
+            box['chars'] = [{k: b[k] for k in ('x', 'y', 'w', 'h')} for b in g]  # 打底時一字一格對位
+        out.append(box)
     return sorted(out, key=lambda b: (b['y'], b['x']))
 
 
@@ -250,37 +254,34 @@ def match_edges(src, gen, m, r):
     return gen + corr * m[..., None]
 
 
-def prompt_for(edits):
-    parts = []
-    for e in edits:
-        if e.get('old'):
-            parts.append(f"把「{e['old']}」改成「{e['new']}」")
-        else:
-            parts.append(f"把框內的文字改成「{e['new']}」")
-    return '；'.join(parts) + '。保持原本的字體、顏色、大小、粗細和排版，其他部分完全不變。'
+STRENGTH = {'light': 0.35, 'medium': 0.5, 'strong': 0.7}  # 修飾強度：越強越像原圖質感，但大小越可能跑掉
 
 
-def run_job(jid, src, edits, model, oid):
+def run_job(jid, src, edits, model, oid, opts):
     j = jobs[jid]
     try:
         base = Image.open(src).convert('RGB')
         W, H = base.size
-        (cx0, cy0, cx1, cy1), (tw, th), boxes = plan(W, H, edits)
-        crop = base.crop((cx0, cy0, cx1, cy1))
-        sx, sy = tw / (cx1 - cx0), th / (cy1 - cy0)
-        mask = Image.new('L', (cx1 - cx0, cy1 - cy0), 0)
-        d = ImageDraw.Draw(mask)
-        for b in boxes:
-            d.rectangle((b[0] - cx0, b[1] - cy0, b[2] - cx0, b[3] - cy0), fill=255)
-        jd = os.path.join(WORK, jid)
-        crop.resize((tw, th), Image.LANCZOS).save(jd + '-crop.png')
-        mask.resize((tw, th), Image.NEAREST).save(jd + '-mask.png')
+        (cx0, cy0, cx1, cy1), (tw, th), _ = plan(W, H, edits)
         _, _, repo, base_model, _ = model
+        crop = base.crop((cx0, cy0, cx1, cy1))
+        gedits = []
+        for e in edits:
+            px = lambda bx: (bx['x'] * W - cx0, bx['y'] * H - cy0, (bx['x'] + bx['w']) * W - cx0, (bx['y'] + bx['h']) * H - cy0)
+            gedits.append({'px': px(e), 'chars': [px(c) for c in e.get('chars') or []], 'old': e.get('old') or '', 'new': e['new']})
+        guide_img, mask, font_used = guide.build(crop, gedits, opts.get('font', 'auto'))
+        j['font'] = font_used
+        jd = os.path.join(WORK, jid)
+        guide_img.resize((tw, th), Image.LANCZOS).save(jd + '-crop.png')
+        mask.resize((tw, th), Image.NEAREST).save(jd + '-mask.png')
+        news = '、'.join(f"「{e['new']}」" for e in edits)
+        prompt = (f'圖中{news}已經放在正確的位置和大小。只把這些字修飾得像原本就印在圖上：'
+                  '筆畫粗細、墨色、邊緣的清晰度和紙面質感要和周圍的字一致。字的內容、大小、位置都不要改，其他部分完全不變。')
         cmd = [MFLUX, '--model', model_path(repo), '--base-model', base_model,
                '--image-paths', jd + '-crop.png', '--mask-image', jd + '-mask.png',
-               '--width', str(tw), '--height', str(th),
+               '--width', str(tw), '--height', str(th), '--strength', str(STRENGTH.get(opts.get('strength'), 0.5)),
                '--low-ram',  # 8-bit 不開會吃到 20GB，記憶體不夠時 Metal 直接崩潰；開了反而比較快（不用 swap）
-               '--prompt', prompt_for(edits), '--output', jd + '-gen.png']
+               '--prompt', prompt, '--output', jd + '-gen.png']
         j.update(state='waiting')
         with lock:
             j.update(state='loading', started=time.time())
@@ -336,7 +337,7 @@ class H(BaseHTTPRequestHandler):
             if os.path.exists(f):
                 return self.send(200, open(f, 'rb').read(), 'image/png')
         if self.path == '/models':
-            return self.send(200, models_info())
+            return self.send(200, dict(models_info(), fonts=list(guide.FONTS)))
         if m := re.fullmatch(r'/status/(\w+)', self.path):
             j = dict(jobs.get(m[1], {'state': 'missing'}))
             if 'started' in j:
@@ -376,7 +377,8 @@ class H(BaseHTTPRequestHandler):
                 jid = uuid.uuid4().hex[:8]
                 jobs[jid] = {'state': 'queued'}
                 threading.Thread(target=run_job, daemon=True,
-                                 args=(jid, os.path.join(WORK, req['id'] + '.png'), edits, model, req.get('ocr', DEFAULT_OCR))).start()
+                                 args=(jid, os.path.join(WORK, req['id'] + '.png'), edits, model, req.get('ocr', DEFAULT_OCR),
+                                       {'font': req.get('font', 'auto'), 'strength': req.get('strength', 'medium')})).start()
                 return self.send(200, {'job': jid})
         except Exception as ex:
             return self.send(500, {'error': str(ex)})

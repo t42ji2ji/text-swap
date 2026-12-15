@@ -70,6 +70,8 @@
   <h2>換字模型</h2>
   <select id="model"></select>
   <div id="dlRow" class="dlrow" hidden><span class="hint"></span><div class="bar"><div></div></div></div>
+  <h2>字型</h2>
+  <div class="row" style="margin-top:0"><select id="font"><option value="auto">自動比對</option></select><select id="strength"><option value="light">修飾 輕</option><option value="medium" selected>修飾 中</option><option value="strong">修飾 重</option></select></div>
   <h2>要換的字</h2>
   <ul id="edits"></ul>
   <div class="hint" id="empty">點圖上的框填新字；沒框到的字，在圖上拖曳畫框。</div>
@@ -97,6 +99,8 @@ const pickers = [
 ];
 async function loadModels() {
   info = await (await fetch('/models')).json();
+  if ($('#font').options.length === 1) for (const f of info.fonts) $('#font').append(new Option(f, f));
+  $('#font').value = localStorage.font || 'auto'; $('#strength').value = localStorage.strength || 'medium';
   for (const p of pickers) {
     const sel = $(p.sel), keep = sel.value || localStorage[p.store] || info[p.def];
     sel.innerHTML = '';
@@ -241,7 +245,7 @@ function render() {
   }
   $('#empty').style.display = edits.size ? 'none' : '';
   $('#go').disabled = busy || !edits.size || !modelReady();
-  $('#model').disabled = $('#ocr').disabled = busy;
+  $('#model').disabled = $('#ocr').disabled = $('#font').disabled = $('#strength').disabled = busy;
 }
 
 // ---- 拖曳畫框（沒偵測到的字）----
@@ -285,7 +289,7 @@ function closePop() { $('#pop').style.display = 'none'; editing = null; }
 function confirmPop() {
   if (!editing) return;
   const { key, b } = editing, v = $('#newText').value.trim(), old = $('#oldText').value.trim();
-  if (v && v !== old) edits.set(key, { x:b.x, y:b.y, w:b.w, h:b.h, old, new:v });
+  if (v && v !== old) edits.set(key, { x:b.x, y:b.y, w:b.w, h:b.h, chars:b.chars, old, new:v });
   else edits.delete(key);
   closePop(); render();
 }
@@ -308,7 +312,7 @@ el.addEventListener('keydown', e => {
 $('#go').onclick = async () => {
   busy = true; render(); closePop();
   status('送出…'); bar(0);
-  const r = await fetch('/swap', { method:'POST', body:JSON.stringify({ id:cur.id, model:$('#model').value, ocr:ocrId(), edits:[...edits.values()] }) });
+  const r = await fetch('/swap', { method:'POST', body:JSON.stringify({ id:cur.id, model:$('#model').value, ocr:ocrId(), font:$('#font').value, strength:$('#strength').value, edits:[...edits.values()] }) });
   const j = await r.json();
   if (!r.ok) { busy = false; render(); return status(j.error, true); }
   poll(j.job);
@@ -319,7 +323,7 @@ async function poll(job) {
   if (s.state === 'done') {
     history.push(cur); edits.clear(); busy = false; bar(1);
     show({ id:s.result, size:s.size, boxes:s.boxes });
-    return status('完成' + t);
+    return status('完成' + t + (s.font ? '　字型：' + s.font : ''));
   }
   if (s.state === 'error') { busy = false; bar(0); render(); return status(s.error, true); }
   if (s.state === 'running') { bar(s.step / s.total); status('生成 ' + s.step + ' / ' + s.total + t); }
@@ -332,6 +336,8 @@ const peek = on => { if (history.length) $('#img').src = '/img/' + (on ? origina
 $('#compare').onmousedown = () => peek(true);
 $('#compare').onmouseup = $('#compare').onmouseleave = () => peek(false);
 
+$('#font').onchange = () => localStorage.font = $('#font').value;
+$('#strength').onchange = () => localStorage.strength = $('#strength').value;
 loadModels();
 function status(t, err) { $('#status').textContent = t || ''; $('#status').className = err ? 'err' : ''; }
 function bar(f) { $('#bar div').style.width = f * 100 + '%'; }
