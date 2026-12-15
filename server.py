@@ -257,60 +257,122 @@ def match_edges(src, gen, m, r):
 STRENGTH = {'light': 0.35, 'medium': 0.5, 'strong': 0.7}  # 修飾強度：越強越像原圖質感，但大小越可能跑掉
 
 
+procs = {}  # job id → 正在跑的 mflux（停止用；不放進 jobs，因為 jobs 會被轉成 JSON）
+
+
+class Cancelled(Exception):
+    pass
+
+
+def run_mflux(j, cmd):
+    with lock:
+        if j.get('cancelled'):
+            raise Cancelled()
+        j.update(state='loading', started=j.get('started') or time.time(), step=0)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        procs[j['id']] = p
+        buf, log = b'', b''
+        while chunk := p.stdout.read(64):
+            buf += chunk
+            log = (log + chunk)[-4000:]
+            for m in re.finditer(rb'(\d+)/(\d+) \[', buf):
+                j.update(state='running', step=int(m[1]), total=int(m[2]))
+            buf = buf[-200:]
+        code = p.wait()
+        procs.pop(j['id'], None)
+        if j.get('cancelled'):
+            raise Cancelled()
+        if code != 0:
+            text = log.decode(errors='replace')
+            if 'METAL' in text or 'Insufficient Memory' in text:
+                raise RuntimeError('記憶體不夠，模型跑到一半被系統中止。關掉一些吃記憶體的 app，或改用 Turbo 4-bit 再試一次。')
+            raise RuntimeError(text[-800:])
+
+
+def paste_back(base, crop, gen_path, mask, box):
+    """生成結果縮回原尺寸、校正邊緣色調、照遮罩貼回原圖。"""
+    gen = np.asarray(Image.open(gen_path).convert('RGB').resize(crop.size, Image.LANCZOS), dtype=np.float32)
+    src = np.asarray(crop, dtype=np.float32)
+    m = np.asarray(mask, dtype=np.float32) / 255
+    gen = match_edges(src, gen, m, max(8, min(crop.size) / 16))
+    al = blur(m, max(1, min(crop.size) / 300))[..., None]
+    out = base.copy()
+    out.paste(Image.fromarray(np.clip(gen * al + src * (1 - al), 0, 255).astype(np.uint8)), box[:2])
+    return out
+
+
+def image_crop(W, H, e):
+    """換圖：框外留一圈給模型看光線和背景，縮到約 1MP。"""
+    x0, y0, x1, y1 = e['x'] * W, e['y'] * H, (e['x'] + e['w']) * W, (e['y'] + e['h']) * H
+    m = max(64, 0.5 * max(x1 - x0, y1 - y0))
+    cx0, cy0, cx1, cy1 = max(0, int(x0 - m)), max(0, int(y0 - m)), min(W, int(x1 + m)), min(H, int(y1 + m))
+    s = (TARGET_AREA / ((cx1 - cx0) * (cy1 - cy0))) ** 0.5
+    tw, th = max(32, round((cx1 - cx0) * s / 32) * 32), max(32, round((cy1 - cy0) * s / 32) * 32)
+    return (cx0, cy0, cx1, cy1), (tw, th), (x0 - cx0, y0 - cy0, x1 - cx0, y1 - cy0)
+
+
 def run_job(jid, src, edits, model, oid, opts):
     j = jobs[jid]
     try:
         base = Image.open(src).convert('RGB')
         W, H = base.size
-        (cx0, cy0, cx1, cy1), (tw, th), _ = plan(W, H, edits)
         _, _, repo, base_model, _ = model
-        crop = base.crop((cx0, cy0, cx1, cy1))
-        gedits = []
-        for e in edits:
+        common = ['--model', model_path(repo), '--base-model', base_model, '--low-ram']
+        images = [e for e in edits if e.get('type') == 'image']
+        texts = [e for e in edits if e.get('type') != 'image']
+        passes = len(images) + bool(texts)
+        j.update(state='waiting', passes=passes, pass_no=0)
+        for e in images:  # 換圖：框內整塊重畫
+            j['pass_no'] += 1
+            box, (tw, th), r = image_crop(W, H, e)
+            crop = base.crop(box)
+            mask = Image.new('L', crop.size, 0)
+            ImageDraw.Draw(mask).rectangle(r, fill=255)
+            jd = os.path.join(WORK, f"{jid}-{j['pass_no']}")
+            crop.resize((tw, th), Image.LANCZOS).save(jd + '-crop.png')
+            mask.resize((tw, th), Image.NEAREST).save(jd + '-mask.png')
+            refs = [os.path.join(WORK, re.sub(r'\W', '', e['ref']) + '.png')] if e.get('ref') else []
+            what = e.get('prompt') or '第二張圖裡的主體'
+            if refs and e.get('prompt'):
+                what = f"第二張圖裡的{e['prompt']}"
+            prompt = f'把遮罩框內的區域換成{what}。透視、光線、陰影和色調要和周圍自然融合，框外完全不變。'
+            run_mflux(j, [MFLUX, *common, '--image-paths', jd + '-crop.png', *refs, '--mask-image', jd + '-mask.png',
+                          '--width', str(tw), '--height', str(th), '--prompt', prompt, '--output', jd + '-gen.png'])
+            base = paste_back(base, crop, jd + '-gen.png', mask, box)
+        if texts:  # 換字：照原字打底，再輕度修飾
+            j['pass_no'] += 1
+            (cx0, cy0, cx1, cy1), (tw, th), _ = plan(W, H, texts)
+            crop = base.crop((cx0, cy0, cx1, cy1))
             px = lambda bx: (bx['x'] * W - cx0, bx['y'] * H - cy0, (bx['x'] + bx['w']) * W - cx0, (bx['y'] + bx['h']) * H - cy0)
-            gedits.append({'px': px(e), 'chars': [px(c) for c in e.get('chars') or []], 'old': e.get('old') or '', 'new': e['new']})
-        guide_img, mask, font_used = guide.build(crop, gedits, opts.get('font', 'auto'))
-        j['font'] = font_used
-        jd = os.path.join(WORK, jid)
-        guide_img.resize((tw, th), Image.LANCZOS).save(jd + '-crop.png')
-        mask.resize((tw, th), Image.NEAREST).save(jd + '-mask.png')
-        news = '、'.join(f"「{e['new']}」" for e in edits)
-        prompt = (f'圖中{news}已經放在正確的位置和大小。只把這些字修飾得像原本就印在圖上：'
-                  '筆畫粗細、墨色、邊緣的清晰度和紙面質感要和周圍的字一致。字的內容、大小、位置都不要改，其他部分完全不變。')
-        cmd = [MFLUX, '--model', model_path(repo), '--base-model', base_model,
-               '--image-paths', jd + '-crop.png', '--mask-image', jd + '-mask.png',
-               '--width', str(tw), '--height', str(th), '--strength', str(STRENGTH.get(opts.get('strength'), 0.5)),
-               '--low-ram',  # 8-bit 不開會吃到 20GB，記憶體不夠時 Metal 直接崩潰；開了反而比較快（不用 swap）
-               '--prompt', prompt, '--output', jd + '-gen.png']
-        j.update(state='waiting')
-        with lock:
-            j.update(state='loading', started=time.time())
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            buf, log = b'', b''
-            while chunk := p.stdout.read(64):
-                buf += chunk
-                log = (log + chunk)[-4000:]
-                for m in re.finditer(rb'(\d+)/(\d+) \[', buf):
-                    j.update(state='running', step=int(m[1]), total=int(m[2]))
-                buf = buf[-200:]
-            if p.wait() != 0:
-                text = log.decode(errors='replace')
-                if 'METAL' in text or 'Insufficient Memory' in text:
-                    raise RuntimeError('記憶體不夠，模型跑到一半被系統中止。關掉一些吃記憶體的 app，或改用 Turbo 4-bit 再試一次。')
-                raise RuntimeError(text[-800:])
-        gen = np.asarray(Image.open(jd + '-gen.png').convert('RGB').resize(crop.size, Image.LANCZOS), dtype=np.float32)
-        src = np.asarray(crop, dtype=np.float32)
-        m = np.asarray(mask, dtype=np.float32) / 255
-        gen = match_edges(src, gen, m, max(8, min(crop.size) / 16))
-        al = blur(m, max(1, min(crop.size) / 300))[..., None]
-        merged = Image.fromarray(np.clip(gen * al + src * (1 - al), 0, 255).astype(np.uint8))
-        out = base.copy()
-        out.paste(merged, (cx0, cy0))
+            gedits = [{'px': px(e), 'chars': [px(c) for c in e.get('chars') or []], 'old': e.get('old') or '', 'new': e['new']}
+                      for e in texts]
+            guide_img, mask, j['font'] = guide.build(crop, gedits, opts.get('font', 'auto'))
+            jd = os.path.join(WORK, jid)
+            guide_img.resize((tw, th), Image.LANCZOS).save(jd + '-crop.png')
+            mask.resize((tw, th), Image.NEAREST).save(jd + '-mask.png')
+            news = '、'.join(f"「{e['new']}」" for e in texts)
+            prompt = (f'圖中{news}已經放在正確的位置和大小。只把這些字修飾得像原本就印在圖上：'
+                      '筆畫粗細、墨色、邊緣的清晰度和紙面質感要和周圍的字一致。字的內容、大小、位置都不要改，其他部分完全不變。')
+            run_mflux(j, [MFLUX, *common, '--image-paths', jd + '-crop.png', '--mask-image', jd + '-mask.png',
+                          '--width', str(tw), '--height', str(th), '--strength', str(STRENGTH.get(opts.get('strength'), 0.5)),
+                          '--prompt', prompt, '--output', jd + '-gen.png'])
+            base = paste_back(base, crop, jd + '-gen.png', mask, (cx0, cy0))
         rid = uuid.uuid4().hex[:8]
-        out.save(os.path.join(WORK, rid + '.png'))
+        base.save(os.path.join(WORK, rid + '.png'))
         j.update(state='done', result=rid, size=[W, H], boxes=ocr(os.path.join(WORK, rid + '.png'), oid))
+    except Cancelled:
+        j.update(state='cancelled')
     except Exception as ex:
         j.update(state='error', error=str(ex))
+    j['ended'] = time.time()
+
+
+def job_view(j):
+    j = dict(j)
+    if 'started' in j:
+        j['elapsed'] = j.get('ended', time.time()) - j.pop('started')
+    j.pop('boxes', None) if j.get('state') != 'done' else None
+    return j
 
 
 class H(BaseHTTPRequestHandler):
@@ -339,10 +401,9 @@ class H(BaseHTTPRequestHandler):
         if self.path == '/models':
             return self.send(200, dict(models_info(), fonts=list(guide.FONTS)))
         if m := re.fullmatch(r'/status/(\w+)', self.path):
-            j = dict(jobs.get(m[1], {'state': 'missing'}))
-            if 'started' in j:
-                j['elapsed'] = time.time() - j.pop('started')
-            return self.send(200, j)
+            return self.send(200, job_view(jobs.get(m[1], {'state': 'missing'})))
+        if self.path == '/jobs':
+            return self.send(200, [job_view(j) for j in sorted(jobs.values(), key=lambda j: -j['created'])])
         self.send(404, {'error': 'not found'})
 
     def do_POST(self):
@@ -362,20 +423,38 @@ class H(BaseHTTPRequestHandler):
                     downloads[m[1]] = {'state': 'running'}
                     threading.Thread(target=target, args=(m[1],), daemon=True).start()
                 return self.send(200, models_info())
+            if m := re.fullmatch(r'/cancel/(\w+)', self.path):
+                j = jobs.get(m[1])
+                if j and j['state'] in ('queued', 'waiting', 'loading', 'running'):
+                    j['cancelled'] = True
+                    if m[1] in procs:
+                        procs[m[1]].terminate()
+                    if j['state'] in ('queued', 'waiting'):
+                        j['state'] = 'cancelled'
+                return self.send(200, job_view(j or {'state': 'missing'}))
+            if self.path == '/upload-ref':
+                name = self.headers.get('X-Filename', 'img')
+                rid = 'r' + uuid.uuid4().hex[:8]
+                raw = os.path.join(WORK, rid + '-raw' + os.path.splitext(name)[1].lower())
+                open(raw, 'wb').write(self.body())
+                load_image(raw, os.path.join(WORK, rid + '.png'))
+                return self.send(200, {'id': rid})
             if self.path == '/reocr':
                 req = json.loads(self.body())
                 path = os.path.join(WORK, re.sub(r'\W', '', req['id']) + '.png')
                 return self.send(200, {'boxes': ocr(path, req.get('ocr', DEFAULT_OCR))})
             if self.path == '/swap':
                 req = json.loads(self.body())
-                edits = [e for e in req['edits'] if e['new'].strip()]
+                edits = [e for e in req['edits'] if (e.get('new') or '').strip() or e.get('type') == 'image' and (e.get('prompt') or e.get('ref'))]
                 if not edits:
                     return self.send(400, {'error': '沒有要改的字'})
                 model = next((m for m in MODELS if m[0] == req.get('model', DEFAULT_MODEL)), None)
                 if not model or not model_path(model[2]):
                     return self.send(400, {'error': '這個模型還沒下載'})
                 jid = uuid.uuid4().hex[:8]
-                jobs[jid] = {'state': 'queued'}
+                desc = '、'.join(('換圖' + ('：' + e['prompt'] if e.get('prompt') else '')) if e.get('type') == 'image'
+                                else f"{e.get('old') or '…'}→{e['new']}" for e in edits)
+                jobs[jid] = {'state': 'queued', 'id': jid, 'created': time.time(), 'desc': desc, 'src': req['id']}
                 threading.Thread(target=run_job, daemon=True,
                                  args=(jid, os.path.join(WORK, req['id'] + '.png'), edits, model, req.get('ocr', DEFAULT_OCR),
                                        {'font': req.get('font', 'auto'), 'strength': req.get('strength', 'medium')})).start()

@@ -25,6 +25,14 @@
   .box .tag { position:absolute; left:0; top:100%; margin-top:2px; background:var(--ok); color:#000; font-size:12px; padding:0 5px; border-radius:3px; white-space:nowrap; }
   #draft { position:absolute; border:1.5px dashed var(--acc); display:none; pointer-events:none; }
   #pop { position:absolute; display:none; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; width:280px; z-index:5; box-shadow:0 8px 24px #0008; }
+  .tabs { display:flex; gap:4px; margin-bottom:8px; }
+  .tabs button { flex:1; padding:4px; }
+  .tabs button.on { background:var(--acc); color:#000; border-color:var(--acc); }
+  #refDrop { margin-top:6px; border:1px dashed var(--line); border-radius:6px; padding:10px; color:var(--dim); font-size:12px; text-align:center; cursor:pointer; min-height:44px; display:flex; align-items:center; justify-content:center; gap:8px; }
+  #refDrop.over { border-color:var(--acc); }
+  #refDrop img { max-height:60px; max-width:120px; border-radius:4px; }
+  .box.image { border-color:#9b7bff; background:rgba(155,123,255,.18); }
+  .box.image .tag { background:#9b7bff; }
   #pop .old { color:var(--dim); font-size:12px; margin-bottom:6px; word-break:break-all; }
   input[type=text] { width:100%; background:#111; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:7px 9px; font-size:15px; }
   input[type=text]:focus { outline:none; border-color:var(--acc); }
@@ -33,6 +41,12 @@
   button.primary { background:var(--acc); color:#000; border-color:var(--acc); font-weight:600; }
   button:disabled { opacity:.4; cursor:default; }
   h2 { font-size:12px; font-weight:600; color:var(--dim); margin:0; text-transform:uppercase; letter-spacing:.05em; }
+  #found { list-style:none; margin:0; padding:0; max-height:28vh; overflow:auto; display:flex; flex-direction:column; gap:2px; }
+  #found li { padding:3px 8px; border-radius:4px; cursor:pointer; font-size:13px; display:flex; gap:8px; }
+  #found li:hover, #found li.hl { background:#2c2c32; }
+  #found li .c { color:var(--dim); font-size:11px; margin-left:auto; font-variant-numeric:tabular-nums; }
+  #found li.done { color:var(--ok); }
+  .box.hl { border-color:#fff; background:rgba(255,255,255,.2); }
   #edits { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; overflow:auto; }
   #edits li { background:#111; border-radius:6px; padding:6px 8px; display:grid; grid-template-columns:1fr auto; gap:2px 8px; }
   #edits .o { color:var(--dim); text-decoration:line-through; font-size:12px; }
@@ -42,6 +56,15 @@
   .dlrow { display:flex; flex-direction:column; gap:6px; }
   .bar { height:6px; background:#111; border-radius:3px; overflow:hidden; }
   .bar div { height:100%; width:0; background:var(--acc); transition:width .4s; }
+  #jobs { list-style:none; margin:0; padding:0; max-height:22vh; overflow:auto; display:flex; flex-direction:column; gap:2px; }
+  #jobs li { padding:3px 8px; border-radius:4px; font-size:12px; display:flex; gap:8px; align-items:center; }
+  #jobs li.done { cursor:pointer; }
+  #jobs li.done:hover { background:#2c2c32; }
+  #jobs .d { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #jobs .s { color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #jobs li.active .s { color:var(--acc); }
+  #jobs li.error .s { color:#ff6b6b; }
+  #jobs button { padding:1px 8px; font-size:12px; }
   #bar { height:6px; background:#111; border-radius:3px; overflow:hidden; }
   #bar div { height:100%; width:0; background:var(--acc); transition:width .4s; }
   #status { color:var(--dim); font-size:12px; font-variant-numeric:tabular-nums; min-height:18px; }
@@ -57,14 +80,23 @@
   <div id="stage"><img id="img"><canvas id="fx"></canvas><div id="draft"></div></div>
   <div id="loading" hidden><div class="spin"></div><span></span></div>
   <div id="pop">
+    <div class="tabs"><button data-tab="text" class="on">文字</button><button data-tab="image">圖片</button></div>
+    <div id="tabText">
     <div class="old"></div>
     <input type="text" id="oldText" placeholder="原文（辨識錯可以改）">
     <input type="text" id="newText" placeholder="新字" style="margin-top:6px">
+    </div>
+    <div id="tabImage" hidden>
+    <input type="text" id="imgPrompt" placeholder="換成什麼（例：一盆綠色植物）">
+    <div id="refDrop">參考圖：拖進來或點這裡（可不放）</div>
+    <input type="file" id="refFile" accept="image/*,.heic,.heif" hidden>
+    </div>
     <div class="row"><button class="primary" id="ok">確定</button><button id="cancel">取消</button><span class="spacer"></span><button id="del">不改</button></div>
   </div>
   <input type="file" id="file" accept="image/*,.heic,.heif" hidden>
 </main>
 <aside>
+  <button id="open">開啟圖片…</button>
   <h2>文字辨識</h2>
   <select id="ocr"></select>
   <div id="ocrDlRow" class="dlrow" hidden><span class="hint"></span><div class="bar"><div></div></div></div>
@@ -73,9 +105,13 @@
   <div id="dlRow" class="dlrow" hidden><span class="hint"></span><div class="bar"><div></div></div></div>
   <h2>字型</h2>
   <div class="row" style="margin-top:0"><select id="font"><option value="auto">自動比對</option></select><select id="strength"><option value="light">修飾 輕</option><option value="medium" selected>修飾 中</option><option value="strong">修飾 重</option></select></div>
+  <h2>辨識結果</h2>
+  <ul id="found"></ul>
   <h2>要換的字</h2>
   <ul id="edits"></ul>
   <div class="hint" id="empty">點圖上的框填新字；沒框到的字，在圖上拖曳畫框。</div>
+  <h2 id="jobsH" hidden>工作</h2>
+  <ul id="jobs"></ul>
   <div class="spacer"></div>
   <div id="bar"><div></div></div>
   <div id="status"></div>
@@ -91,6 +127,7 @@ let fileName = 'image';
 let edits = new Map();   // key → {x,y,w,h,old,new}
 let editing = null;
 let busy = false;
+let curJob = null;       // 這個分頁送出、正在跑的工作
 
 // ---- 模型與文字辨識（兩個下拉選單同一套：沒下載的先問）----
 let info = {};
@@ -155,7 +192,8 @@ async function reocr() {
 // ---- 上傳 ----
 const pickFile = () => $('#file').click();
 $('#drop').onclick = pickFile;
-$('#file').onchange = e => e.target.files[0] && upload(e.target.files[0]);
+$('#open').onclick = () => { if (!busy) pickFile(); };
+$('#file').onchange = e => { e.target.files[0] && upload(e.target.files[0]); e.target.value = ''; };
 addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
 addEventListener('drop', e => {
@@ -224,28 +262,48 @@ function show(j) {
 // ---- 框 ----
 function render() {
   document.querySelectorAll('.box').forEach(b => b.remove());
-  const all = [...cur.boxes.map((b, i) => ({ ...b, key:'d' + i })), ...[...edits.entries()].filter(([k]) => k[0] === 'm').map(([k, e]) => ({ ...e, text:e.old, key:k }))];
+  const all = [...cur.boxes.map((b, i) => ({ ...b, key:'d' + i })), ...[...edits.entries()].filter(([k]) => k[0] === 'm').map(([k, e]) => ({ ...e, text:e.old ?? e.text, key:k }))];
   for (const b of all) {
     const el = document.createElement('div');
     el.className = 'box' + (edits.has(b.key) ? ' edited' : '');
     Object.assign(el.style, { left:b.x*100+'%', top:b.y*100+'%', width:b.w*100+'%', height:b.h*100+'%' });
     el.title = b.text || '';
-    if (edits.has(b.key)) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = edits.get(b.key).new; el.append(t); }
+    const ed = edits.get(b.key);
+    if (ed?.type === 'image') el.classList.add('image');
+    if (ed) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = ed.type === 'image' ? '換圖' + (ed.prompt ? '：' + ed.prompt : '') : ed.new; el.append(t); }
+    el.dataset.key = b.key;
+    el.onmouseenter = () => document.querySelector('#found li[data-key="' + b.key + '"]')?.classList.add('hl');
+    el.onmouseleave = () => document.querySelector('#found li[data-key="' + b.key + '"]')?.classList.remove('hl');
     el.onmousedown = e => e.stopPropagation();
     el.onclick = e => { e.stopPropagation(); if (!busy) openPop(b.key, b); };
     $('#stage').append(el);
   }
+  const fl = $('#found'); fl.innerHTML = '';
+  cur.boxes.forEach((b, i) => {
+    const key = 'd' + i, li = document.createElement('li');
+    li.dataset.key = key;
+    li.className = edits.has(key) ? 'done' : '';
+    li.innerHTML = '<span class="t"></span>' + (b.conf != null ? '<span class="c">' + Math.round(b.conf * 100) + '%</span>' : '');
+    li.querySelector('.t').textContent = b.text;
+    const box = () => document.querySelector('.box[data-key="' + key + '"]');
+    li.onmouseenter = () => box()?.classList.add('hl');
+    li.onmouseleave = () => box()?.classList.remove('hl');
+    li.onclick = () => { if (!busy) openPop(key, { ...b, key }); };
+    fl.append(li);
+  });
+  if (!cur.boxes.length) fl.innerHTML = '<li class="hint">沒有辨識到字</li>';
   const ul = $('#edits'); ul.innerHTML = '';
   for (const [k, e] of edits) {
     const li = document.createElement('li');
     li.innerHTML = '<span class="o"></span><button class="x">×</button><span class="n"></span>';
-    li.querySelector('.o').textContent = e.old || '（手動框）';
-    li.querySelector('.n').textContent = e.new;
+    li.querySelector('.o').textContent = e.type === 'image' ? '（換圖）' : e.old || '（手動框）';
+    li.querySelector('.n').textContent = e.type === 'image' ? (e.prompt || '') + (e.ref ? (e.prompt ? '＋' : '') + '參考圖' : '') : e.new;
     li.querySelector('.x').onclick = () => { edits.delete(k); render(); };
     ul.append(li);
   }
   $('#empty').style.display = edits.size ? 'none' : '';
-  $('#go').disabled = busy || !edits.size || !modelReady();
+  $('#go').disabled = !busy && (!edits.size || !modelReady());
+  $('#go').textContent = busy ? '停止' : '換字';
   $('#model').disabled = $('#ocr').disabled = $('#font').disabled = $('#strength').disabled = busy;
 }
 
@@ -283,8 +341,37 @@ addEventListener('mouseup', () => {
 });
 
 // ---- 編輯框 ----
+let ref = null;  // 這次視窗裡選的參考圖 id
+function tab(name) {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === name));
+  $('#tabText').hidden = name !== 'text'; $('#tabImage').hidden = name !== 'image';
+  (name === 'text' ? $('#newText') : $('#imgPrompt')).focus();
+}
+document.querySelectorAll('.tabs button').forEach(x => x.onclick = () => tab(x.dataset.tab));
+function showRef(id) {
+  ref = id;
+  $('#refDrop').innerHTML = id ? '<img src="/img/' + id + '.png"><span>換一張</span>' : '參考圖：拖進來或點這裡（可不放）';
+}
+async function uploadRef(f) {
+  $('#refDrop').textContent = '讀取中…';
+  const j = await (await fetch('/upload-ref', { method:'POST', headers:{ 'X-Filename': encodeURIComponent(f.name) }, body:f })).json();
+  showRef(j.id || null);
+}
+$('#refDrop').onclick = () => $('#refFile').click();
+$('#refFile').onchange = e => e.target.files[0] && uploadRef(e.target.files[0]);
+$('#refDrop').addEventListener('dragover', e => { e.preventDefault(); e.stopPropagation(); $('#refDrop').classList.add('over'); });
+$('#refDrop').addEventListener('dragleave', () => $('#refDrop').classList.remove('over'));
+$('#refDrop').addEventListener('drop', e => {
+  e.preventDefault(); e.stopPropagation(); $('#refDrop').classList.remove('over'); document.body.classList.remove('dragging');
+  const f = e.dataTransfer.files[0]; if (f) uploadRef(f);
+});
+
 function openPop(key, b) {
   editing = { key, b };
+  const ed = edits.get(key);
+  $('#imgPrompt').value = ed?.prompt ?? '';
+  showRef(ed?.ref ?? null);
+  tab(ed?.type === 'image' ? 'image' : 'text');
   const p = $('#pop'), r = $('#img').getBoundingClientRect(), m = $('main').getBoundingClientRect();
   p.querySelector('.old').textContent = b.text ? '原文（辨識錯可以改）→ 新字' : '手動框：原文可留空';
   $('#oldText').value = edits.get(key)?.old ?? b.text ?? '';
@@ -295,13 +382,17 @@ function openPop(key, b) {
   p.style.left = Math.min(left, $('main').scrollWidth - 300) + 'px';
   p.style.top = top + 'px';
   $('#del').style.display = edits.has(key) ? '' : 'none';
-  $('#newText').focus(); $('#newText').select();
+  if (ed?.type !== 'image') { $('#newText').focus(); $('#newText').select(); }
 }
 function closePop() { $('#pop').style.display = 'none'; editing = null; }
 function confirmPop() {
   if (!editing) return;
   const { key, b } = editing, v = $('#newText').value.trim(), old = $('#oldText').value.trim();
-  if (v && v !== old) edits.set(key, { x:b.x, y:b.y, w:b.w, h:b.h, chars:b.chars, old, new:v });
+  const prompt = $('#imgPrompt').value.trim();
+  if (!$('#tabImage').hidden) {
+    if (prompt || ref) edits.set(key, { type:'image', x:b.x, y:b.y, w:b.w, h:b.h, text:b.text, prompt, ref });
+    else edits.delete(key);
+  } else if (v && v !== old) edits.set(key, { x:b.x, y:b.y, w:b.w, h:b.h, chars:b.chars, old, new:v });
   else edits.delete(key);
   closePop(); render();
 }
@@ -311,7 +402,7 @@ $('#del').onclick = () => { edits.delete(editing.key); closePop(); render(); };
 $('#pop').onmousedown = e => e.stopPropagation();
 // 注音選字的 Enter 不送出
 let composingEnd = 0;
-for (const el of [$('#oldText'), $('#newText')]) {
+for (const el of [$('#oldText'), $('#newText'), $('#imgPrompt')]) {
 el.addEventListener('compositionend', () => composingEnd = Date.now());
 el.addEventListener('keydown', e => {
   if (e.key === 'Escape') closePop();
@@ -328,38 +419,30 @@ const fx = (() => {
   const vs = 'attribute vec2 p; varying vec2 uv; void main(){ uv = p * 0.5 + 0.5; uv.y = 1.0 - uv.y; gl_Position = vec4(p, 0.0, 1.0); }';
   const fs = `precision highp float;
 varying vec2 uv;
+uniform sampler2D img;
 uniform vec2 res; uniform float t, prog, fade; uniform int n; uniform vec4 rects[8];
 float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
-float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int k = 0; k < 5; k++){ v += a * noise(p); p *= 2.03; a *= 0.5; } return v; }
-float sdBox(vec2 p, vec2 b, float r){ vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
 void main(){
   vec2 px = uv * res;
-  float d = 1e9; vec4 R = vec4(0);
+  vec4 R = vec4(-1.0); 
   for (int i = 0; i < 8; i++){ if (i >= n) break;
-    vec4 r = rects[i] * vec4(res, res); float pad = r.w * 0.25 + 6.0;
-    float di = sdBox(px - (r.xy + r.zw * 0.5), r.zw * 0.5 + pad, 10.0);
-    if (di < d){ d = di; R = r; } }
-  if (d > 24.0) { gl_FragColor = vec4(0); return; }
-  float inside = 1.0 - smoothstep(-6.0, 0.0, d);
-  float cell = mix(18.0, 2.0, prog);                    // 去噪：格子由粗到細
-  vec2 q = floor(px / cell) * cell;
-  float flow = fbm(q * 0.018 + vec2(0.0, -t * 0.35)) ;
-  float grain = h(q + floor(t * 12.0));
-  float v = mix(grain, flow, 0.55 + 0.4 * prog);
-  vec3 amber = vec3(1.0, 0.69, 0.13), cyan = vec3(0.2, 0.85, 1.0), violet = vec3(0.55, 0.3, 1.0);
-  vec3 col = mix(violet, cyan, smoothstep(0.25, 0.6, v));
-  col = mix(col, amber, smoothstep(0.62, 0.9, v));
-  float sweep = fract(t * 0.45);                         // 掃描線
-  float sx = (px.x - R.x + R.w * 0.25) / (R.z + R.w * 0.5);
-  float bx = (sx - sweep) * 18.0;
-  float beam = exp(-bx * bx);
-  col += beam * vec3(1.0, 0.9, 0.7);
-  float edge = exp(-abs(d) * 0.35) * (0.6 + 0.4 * sin(t * 4.0 + px.x * 0.05));   // 邊框光暈
-  float a = inside * (0.78 - 0.38 * prog) * (0.75 + 0.25 * v) + beam * inside * 0.35;
-  vec3 c = col * inside + amber * edge;
-  gl_FragColor = vec4(c, clamp(a + edge * 0.8, 0.0, 1.0) * fade);
+    vec4 r = rects[i] * vec4(res, res);
+    if (px.x >= r.x && px.y >= r.y && px.x <= r.x + r.z && px.y <= r.y + r.w) R = r; }
+  if (R.x < 0.0) { gl_FragColor = vec4(0); return; }       // 只畫在框裡
+  float cell = mix(min(R.w * 0.35, 28.0), 1.5, prog);      // 去噪：格子由粗到細
+  vec2 c = floor(px / cell) * cell + cell * 0.5;
+  vec2 jitter = (vec2(noise(c * 0.05 + t * 0.8), noise(c * 0.05 - t * 0.8)) - 0.5) * cell * (1.0 - prog);
+  vec3 col = texture2D(img, (c + jitter) / res).rgb;          // 取底圖本身的顏色
+  float flick = (h(c + floor(t * 10.0)) - 0.5) * 0.18 * (1.0 - prog);
+  col += flick;
+  float sweep = fract(t * 0.4) * (R.z + 40.0) - 20.0;       // 框內掃描光
+  float bx = (px.x - R.x - sweep) / 18.0;
+  col += exp(-bx * bx) * 0.12;
+  vec2 e = min(px - R.xy, R.xy + R.zw - px);
+  float inner = smoothstep(0.0, 3.0, min(e.x, e.y));       // 邊緣在框內收乾淨
+  gl_FragColor = vec4(col, inner * fade);
 }`;
   const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s)); return s; };
@@ -370,14 +453,27 @@ void main(){
   const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
   const U = k => gl.getUniformLocation(pr, k);
   gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  function loadTex() {  // 底圖縮到畫布大小再上傳（大圖不一定是 2 的次方，也可能超過貼圖上限）
+    const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height;
+    c.getContext('2d').drawImage($('#img'), 0, 0, c.width, c.height);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  }
   let raf = 0, t0 = 0, prog = 0, shown = 0, fade = 1, fading = false, rects = [];
   function frame(now) {
     const dpr = devicePixelRatio || 1, w = $('#img').clientWidth, hh = $('#img').clientHeight;
-    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(hh * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hh * dpr); }
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(hh * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hh * dpr); loadTex(); }
     gl.viewport(0, 0, cv.width, cv.height);
     shown += (prog - shown) * 0.05;
     if (fading) { fade -= 0.025; if (fade <= 0) return stopNow(); }
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform1i(U('img'), 0);
     gl.uniform2f(U('res'), cv.width, cv.height); gl.uniform1f(U('t'), (now - t0) / 1000);
     gl.uniform1f(U('prog'), shown); gl.uniform1f(U('fade'), fade); gl.uniform1i(U('n'), rects.length);
     const arr = new Float32Array(32); rects.forEach((r, i) => arr.set([r.x, r.y, r.w, r.h], i * 4));
@@ -387,20 +483,21 @@ void main(){
   }
   function stopNow() { cancelAnimationFrame(raf); raf = 0; cv.style.display = 'none'; }
   return {
-    start(rs) { rects = rs.slice(0, 8); prog = shown = 0; fade = 1; fading = false; cv.style.display = 'block'; t0 = performance.now(); cancelAnimationFrame(raf); raf = requestAnimationFrame(frame); },
+    start(rs) { rects = rs.slice(0, 8); prog = shown = 0; fade = 1; fading = false; cv.style.display = 'block'; cv.width = 0; t0 = performance.now(); cancelAnimationFrame(raf); raf = requestAnimationFrame(frame); },
     progress(p) { prog = p; },
     stop(soft) { if (!raf) return; if (soft) { prog = 1; fading = true; } else stopNow(); },
   };
 })();
 
 $('#go').onclick = async () => {
+  if (busy) { if (curJob) fetch('/cancel/' + curJob, { method:'POST' }); return status('停止中…'); }
   busy = true; render(); closePop();
   fx.start([...edits.values()]);
   status('送出…'); bar(0);
   const r = await fetch('/swap', { method:'POST', body:JSON.stringify({ id:cur.id, model:$('#model').value, ocr:ocrId(), font:$('#font').value, strength:$('#strength').value, edits:[...edits.values()] }) });
   const j = await r.json();
   if (!r.ok) { busy = false; fx.stop(); render(); return status(j.error, true); }
-  poll(j.job);
+  curJob = j.job; poll(j.job); loadJobs();
 };
 async function poll(job) {
   const s = await (await fetch('/status/' + job)).json();
@@ -412,11 +509,46 @@ async function poll(job) {
     return status('完成' + t + (s.font ? '　字型：' + s.font : ''));
   }
   if (s.state === 'error') { busy = false; bar(0); fx.stop(); render(); return status(s.error, true); }
-  if (s.state === 'running') { bar(s.step / s.total); fx.progress(s.step / s.total); status('生成 ' + s.step + ' / ' + s.total + t); }
+  if (s.state === 'cancelled' || s.state === 'missing') { busy = false; bar(0); fx.stop(); render(); return status('已停止'); }
+  const ps = s.passes > 1 ? '第 ' + s.pass_no + '/' + s.passes + ' 段　' : '';
+  if (s.state === 'running') { bar(s.step / s.total); fx.progress(s.step / s.total); status(ps + '生成 ' + s.step + ' / ' + s.total + t); }
   else if (s.state === 'loading') status('載入模型' + t);
   else status('排隊中');
   setTimeout(() => poll(job), 1000);
 }
+// ---- 工作列表：所有在背後排隊、跑著、跑完的工作 ----
+const STATE = { queued:'排隊', waiting:'排隊', loading:'載入模型', running:'生成', done:'完成', error:'失敗', cancelled:'已停止' };
+let jobsT = 0;
+async function loadJobs() {
+  clearTimeout(jobsT);
+  let list;
+  try { list = await (await fetch('/jobs')).json(); } catch { return; }
+  $('#jobsH').hidden = !list.length;
+  const ul = $('#jobs'); ul.innerHTML = '';
+  for (const j of list) {
+    const active = ['queued', 'waiting', 'loading', 'running'].includes(j.state);
+    const li = document.createElement('li');
+    li.className = active ? 'active' : j.state;
+    li.innerHTML = '<span class="d"></span><span class="s"></span>';
+    li.querySelector('.d').textContent = j.desc || j.id;
+    li.querySelector('.d').title = j.state === 'error' ? j.error : j.desc || '';
+    li.querySelector('.s').textContent = STATE[j.state] + (j.state === 'running' ? ' ' + j.step + '/' + j.total : '')
+      + (j.elapsed ? ' · ' + Math.round(j.elapsed) + 's' : '');
+    if (active) {
+      const b = document.createElement('button'); b.textContent = '停止';
+      b.onclick = () => fetch('/cancel/' + j.id, { method:'POST' }).then(loadJobs);
+      li.append(b);
+    }
+    if (j.state === 'done') li.onclick = () => {
+      if (busy || cur?.id === j.result) return;
+      if (cur) history.push(cur); edits.clear();
+      show({ id:j.result, size:j.size, boxes:j.boxes }); status('');
+    };
+    ul.append(li);
+  }
+  jobsT = setTimeout(loadJobs, list.some(j => ['queued', 'waiting', 'loading', 'running'].includes(j.state)) ? 2000 : 10000);
+}
+loadJobs();
 $('#undo').onclick = () => { if (busy) return; edits.clear(); const prev = history.pop(); show(prev); status(''); };
 const peek = on => { if (history.length) $('#img').src = '/img/' + (on ? original : cur.id) + '.png'; };
 $('#compare').onmousedown = () => peek(true);
