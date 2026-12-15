@@ -12,6 +12,8 @@ var out: [[String: Any]] = []
 for o in req.results ?? [] {
     guard let c = o.topCandidates(1).first else { continue }
     let b = o.boundingBox
-    out.append(["text": c.string, "x": b.minX, "y": 1 - b.maxY, "w": b.width, "h": b.height])
+    // 讀字方向（左上→右上），影像座標 y 朝下
+    let dx = o.topRight.x - o.topLeft.x, dy = -(o.topRight.y - o.topLeft.y)
+    out.append(["text": c.string, "conf": c.confidence, "x": b.minX, "y": 1 - b.maxY, "w": b.width, "h": b.height, "dx": dx, "dy": dy])
 }
 print(String(data: try JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)

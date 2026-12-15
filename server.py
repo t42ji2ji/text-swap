@@ -31,6 +31,23 @@ def ocr(path):
     return json.loads(out)
 
 
+def upright(path):
+    """照 Vision 字框的讀字方向把圖轉正（照片常是橫拍的證件、文件），回傳尺寸與轉正後的字框。"""
+    boxes = ocr(path)
+    dx = sum(b['dx'] * len(b['text']) for b in boxes)
+    dy = sum(b['dy'] * len(b['text']) for b in boxes)
+    if abs(dx) >= abs(dy):
+        deg = 0 if dx >= 0 else 180
+    else:
+        deg = 90 if dy > 0 else 270  # PIL 逆時針轉；讀字朝下 → 轉 90 回正
+    im = Image.open(path)
+    if deg and boxes:
+        im = im.rotate(deg, expand=True)
+        im.save(path)
+        boxes = ocr(path)
+    return im.size, boxes
+
+
 def plan(W, H, edits):
     """算出裁切範圍、模型輸入尺寸、遮罩框（皆為原圖像素）。"""
     boxes = []
@@ -166,8 +183,9 @@ class H(BaseHTTPRequestHandler):
                 raw = os.path.join(WORK, iid + '-raw' + os.path.splitext(name)[1].lower())
                 open(raw, 'wb').write(self.body())
                 dst = os.path.join(WORK, iid + '.png')
-                size = load_image(raw, dst)
-                return self.send(200, {'id': iid, 'size': size, 'boxes': ocr(dst)})
+                load_image(raw, dst)
+                size, boxes = upright(dst)
+                return self.send(200, {'id': iid, 'size': size, 'boxes': boxes})
             if self.path == '/swap':
                 req = json.loads(self.body())
                 edits = [e for e in req['edits'] if e['new'].strip()]
