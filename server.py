@@ -154,7 +154,8 @@ def raw_ocr(path, oid):
 
 
 def merge_lines(boxes, W, H):
-    """同一行、高度相近、間距不到 1.5 個字高的框併成一個（證件上的名字常被拆成單字）。"""
+    """證件上字距拉開的名字會被拆成單字框：同一行、高度相近、間距不到 1.5 個字高的「單字」框併成一個。
+    多字的框（像「姓名」這種欄位名）不併，欄位名和內容才分得開。"""
     lines = []
     for b in sorted(boxes, key=lambda b: b['x']):
         for g in lines:
@@ -162,7 +163,7 @@ def merge_lines(boxes, W, H):
             top, bot = max(b['y'], last['y']), min(b['y'] + b['h'], last['y'] + last['h'])
             h = min(b['h'], last['h'])
             gap = b['x'] - (last['x'] + last['w'])
-            if bot - top >= 0.6 * h and max(b['h'], last['h']) <= 1.6 * h and gap * W <= 1.5 * h * H:
+            if len(b['text'].strip()) == 1 and len(last['text'].strip()) == 1 and bot - top >= 0.6 * h and max(b['h'], last['h']) <= 1.6 * h and gap * W <= 1.5 * h * H:
                 g.append(b)
                 break
         else:
@@ -278,6 +279,7 @@ def run_job(jid, src, edits, model, oid):
         cmd = [MFLUX, '--model', model_path(repo), '--base-model', base_model,
                '--image-paths', jd + '-crop.png', '--mask-image', jd + '-mask.png',
                '--width', str(tw), '--height', str(th),
+               '--low-ram',  # 8-bit 不開會吃到 20GB，記憶體不夠時 Metal 直接崩潰；開了反而比較快（不用 swap）
                '--prompt', prompt_for(edits), '--output', jd + '-gen.png']
         j.update(state='waiting')
         with lock:
@@ -291,7 +293,10 @@ def run_job(jid, src, edits, model, oid):
                     j.update(state='running', step=int(m[1]), total=int(m[2]))
                 buf = buf[-200:]
             if p.wait() != 0:
-                raise RuntimeError(log.decode(errors='replace')[-800:])
+                text = log.decode(errors='replace')
+                if 'METAL' in text or 'Insufficient Memory' in text:
+                    raise RuntimeError('記憶體不夠，模型跑到一半被系統中止。關掉一些吃記憶體的 app，或改用 Turbo 4-bit 再試一次。')
+                raise RuntimeError(text[-800:])
         gen = np.asarray(Image.open(jd + '-gen.png').convert('RGB').resize(crop.size, Image.LANCZOS), dtype=np.float32)
         src = np.asarray(crop, dtype=np.float32)
         m = np.asarray(mask, dtype=np.float32) / 255
