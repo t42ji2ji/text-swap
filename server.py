@@ -28,9 +28,10 @@ def model_dir(repo):
 
 
 def model_bytes(repo):
-    total = 0
-    for f in glob.glob(os.path.join(model_dir(repo), 'blobs', '*')):
-        total += os.path.getsize(f)
+    """已下載的大小：檔案可能放在共用 blobs，照 snapshot 的連結算；下載中的 .incomplete 也算進去。"""
+    files = glob.glob(os.path.join(model_dir(repo), 'snapshots', '*', '**', '*'), recursive=True)
+    total = sum(os.path.getsize(f) for f in files if os.path.isfile(f))
+    total += sum(os.path.getsize(f) for f in glob.glob(os.path.join(model_dir(repo), 'blobs', '*.incomplete')))
     return total
 
 
