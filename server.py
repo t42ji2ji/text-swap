@@ -454,7 +454,8 @@ class H(BaseHTTPRequestHandler):
                 jid = uuid.uuid4().hex[:8]
                 desc = '、'.join(('換圖' + ('：' + e['prompt'] if e.get('prompt') else '')) if e.get('type') == 'image'
                                 else f"{e.get('old') or '…'}→{e['new']}" for e in edits)
-                jobs[jid] = {'state': 'queued', 'id': jid, 'created': time.time(), 'desc': desc, 'src': req['id']}
+                jobs[jid] = {'state': 'queued', 'id': jid, 'created': time.time(), 'desc': desc, 'src': req['id'],
+                             'src_boxes': req.get('boxes', [])}
                 threading.Thread(target=run_job, daemon=True,
                                  args=(jid, os.path.join(WORK, req['id'] + '.png'), edits, model, req.get('ocr', DEFAULT_OCR),
                                        {'font': req.get('font', 'auto'), 'strength': req.get('strength', 'medium')})).start()

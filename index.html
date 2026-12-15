@@ -58,8 +58,8 @@
   .bar div { height:100%; width:0; background:var(--acc); transition:width .4s; }
   #jobs { list-style:none; margin:0; padding:0; max-height:22vh; overflow:auto; display:flex; flex-direction:column; gap:2px; }
   #jobs li { padding:3px 8px; border-radius:4px; font-size:12px; display:flex; gap:8px; align-items:center; }
-  #jobs li.done { cursor:pointer; }
-  #jobs li.done:hover { background:#2c2c32; }
+  #jobs li { cursor:pointer; }
+  #jobs li:hover { background:#2c2c32; }
   #jobs .d { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #jobs .s { color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
   #jobs li.active .s { color:var(--acc); }
@@ -494,7 +494,7 @@ $('#go').onclick = async () => {
   busy = true; render(); closePop();
   fx.start([...edits.values()]);
   status('送出…'); bar(0);
-  const r = await fetch('/swap', { method:'POST', body:JSON.stringify({ id:cur.id, model:$('#model').value, ocr:ocrId(), font:$('#font').value, strength:$('#strength').value, edits:[...edits.values()] }) });
+  const r = await fetch('/swap', { method:'POST', body:JSON.stringify({ id:cur.id, model:$('#model').value, ocr:ocrId(), font:$('#font').value, strength:$('#strength').value, edits:[...edits.values()], boxes:cur.boxes }) });
   const j = await r.json();
   if (!r.ok) { busy = false; fx.stop(); render(); return status(j.error, true); }
   curJob = j.job; poll(j.job); loadJobs();
@@ -539,10 +539,13 @@ async function loadJobs() {
       b.onclick = () => fetch('/cancel/' + j.id, { method:'POST' }).then(loadJobs);
       li.append(b);
     }
-    if (j.state === 'done') li.onclick = () => {
-      if (busy || cur?.id === j.result) return;
-      if (cur) history.push(cur); edits.clear();
-      show({ id:j.result, size:j.size, boxes:j.boxes }); status('');
+    li.onclick = e => {  // 完成的看結果；其他的看它的原圖，還在跑的接著顯示進度
+      if (e.target.tagName === 'BUTTON' || busy) return;
+      const v = j.state === 'done' ? { id:j.result, size:j.size, boxes:j.boxes } : { id:j.src, boxes:j.src_boxes || [] };
+      if (cur?.id === v.id) return;
+      if (cur) history.push(cur);
+      edits.clear(); show(v); status('');
+      if (active) { busy = true; curJob = j.id; render(); poll(j.id); }
     };
     ul.append(li);
   }
