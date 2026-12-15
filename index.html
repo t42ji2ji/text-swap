@@ -18,7 +18,21 @@
   #loading[hidden] { display:none; }
   .spin { width:34px; height:34px; border:3px solid var(--line); border-top-color:var(--acc); border-radius:50%; animation:spin .8s linear infinite; }
   @keyframes spin { to { transform:rotate(360deg); } }
-  #stage img { -webkit-user-drag:none; display:block; max-width:calc(100vw - 360px); max-height:calc(100vh - 48px); }
+  #stage img { -webkit-user-drag:none; display:block; max-width:calc(100vw - 360px); max-height:calc(100vh - 48px - var(--treeH, 0px)); }
+  main { padding-bottom:calc(24px + var(--treeH, 0px)); }
+  #tree { position:absolute; left:0; right:0; bottom:0; height:var(--treeH, 0px); overflow:auto; border-top:1px solid var(--line); background:var(--bg); display:none; }
+  #tree .in { position:relative; margin:10px 16px; }
+  #tree svg { position:absolute; left:0; top:0; pointer-events:none; overflow:visible; }
+  #tree .node { position:absolute; width:112px; cursor:pointer; }
+  #tree .node .th { width:112px; height:72px; background:#111 center/contain no-repeat; border:2px solid var(--line); border-radius:6px; position:relative; overflow:hidden; }
+  #tree .node:hover .th { border-color:var(--dim); }
+  #tree .node.cur .th { border-color:var(--acc); }
+  #tree .node.pending .th { opacity:.55; }
+  #tree .node.failed .th { opacity:.3; }
+  #tree .node .pg { position:absolute; left:0; bottom:0; height:4px; background:var(--acc); transition:width .4s; }
+  #tree .node .lb { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
+  #tree .node.cur .lb { color:var(--fg); }
+  #tree .node .x { position:absolute; right:3px; top:3px; padding:0 6px; font-size:11px; line-height:16px; }
   .box { position:absolute; border:1.5px solid rgba(255,176,32,.55); border-radius:3px; cursor:pointer; }
   .box:hover { background:rgba(255,176,32,.15); border-color:var(--acc); }
   .box.edited { border-color:var(--ok); background:rgba(76,195,138,.18); }
@@ -78,6 +92,7 @@
 <main>
   <div id="drop">拖圖片進來<br><span class="hint">JPG / PNG / HEIC</span></div>
   <div id="stage"><img id="img" draggable="false"><canvas id="fx"></canvas><div id="draft"></div></div>
+  <div id="tree"><div class="in"><svg></svg></div></div>
   <div id="loading" hidden><div class="spin"></div><span></span></div>
   <div id="pop">
     <div class="tabs"><button data-tab="text" class="on">文字</button><button data-tab="image">圖片</button></div>
@@ -116,18 +131,17 @@
   <div id="bar"><div></div></div>
   <div id="status"></div>
   <button class="primary" id="go" disabled>換字</button>
-  <div class="row"><button id="undo" disabled>上一版</button><button id="compare" disabled>按住看原圖</button><span class="spacer"></span><a class="dl" id="dl" hidden>下載</a></div>
+  <div class="row"><button id="undo" disabled>上一步</button><button id="compare" disabled>按住看原圖</button><span class="spacer"></span><a class="dl" id="dl" hidden>下載</a></div>
 </aside>
 <script>
 const $ = s => document.querySelector(s);
 let cur = null;          // {id, size, boxes}
-let history = [];        // 之前的版本
-let original = null;     // 第一版的 id
+let root = null;         // 版本樹的根（上傳的原圖）{id, size, boxes, name}
+let jobList = [];        // 伺服器上所有工作；版本樹＝從 root 出發、src → result 串起來
+let jobRects = {};       // 這個分頁送出的工作 → 框（合成中動畫用）
 let fileName = 'image';
 let edits = new Map();   // key → {x,y,w,h,old,new}
 let editing = null;
-let busy = false;
-let curJob = null;       // 這個分頁送出、正在跑的工作
 
 // ---- 模型與文字辨識（兩個下拉選單同一套：沒下載的先問）----
 let info = {};
@@ -181,7 +195,7 @@ for (const p of pickers) $(p.sel).onchange = async () => {
 const modelReady = () => info.models && picked(pickers[1]).ready;
 const ocrId = () => info.ocrs && picked(pickers[0]).ready ? $('#ocr').value : 'vision';
 async function reocr() {
-  if (!cur || busy) return;
+  if (!cur) return;
   loading('重新辨識…');
   try {
     const j = await (await fetch('/reocr', { method:'POST', body:JSON.stringify({ id:cur.id, ocr:ocrId() }) })).json();
@@ -192,7 +206,7 @@ async function reocr() {
 // ---- 上傳 ----
 const pickFile = () => $('#file').click();
 $('#drop').onclick = pickFile;
-$('#open').onclick = () => { if (!busy) pickFile(); };
+$('#open').onclick = pickFile;
 $('#file').onchange = e => { e.target.files[0] && upload(e.target.files[0]); e.target.value = ''; };
 const refMode = () => $('#pop').style.display === 'block' && !$('#tabImage').hidden;  // 換圖視窗開著時，拖進來的圖當參考圖
 addEventListener('dragstart', e => e.preventDefault());  // 頁面上的圖不能被拖成檔案，拖曳只用來畫框
@@ -202,7 +216,7 @@ addEventListener('drop', e => {
   e.preventDefault(); document.body.classList.remove('dragging');
   $('#refDrop').classList.remove('over');
   const f = e.dataTransfer.files[0]; if (!f) return;
-  if (refMode()) uploadRef(f); else if (!busy) upload(f);
+  if (refMode()) uploadRef(f); else upload(f);
 });
 
 function loading(text) {
@@ -218,7 +232,7 @@ async function upload(f) {
   const r = await fetch('/upload', { method:'POST', headers:{ 'X-Filename': encodeURIComponent(f.name), 'X-OCR': ocrId() }, body:f });
   const j = await r.json();
   if (!r.ok) { if (!cur) $('#drop').style.display = ''; return status(j.error, true); }
-  history = []; original = j.id; edits.clear();
+  root = { id:j.id, size:j.size, boxes:j.boxes, name:fileName }; localStorage.root = JSON.stringify(root); edits.clear();
   resetView();
   show(j);
   status(j.boxes.length ? '' : '沒偵測到字，可以在圖上拖曳畫框');
@@ -256,11 +270,14 @@ function show(j) {
   $('#stage').style.display = 'block';
   $('#img').src = '/img/' + j.id + '.png';
   $('#dl').href = '/img/' + j.id + '.png';
-  $('#dl').download = fileName + (history.length ? '-swapped' : '') + '.png';
-  $('#dl').hidden = !history.length;
-  $('#undo').disabled = !history.length;
-  $('#compare').disabled = !history.length;
-  render();
+  navUI(); render(); renderTree(); syncFx();
+}
+function navUI() {
+  const parent = parentOf(cur.id);
+  $('#dl').download = fileName + (parent ? '-swapped' : '') + '.png';
+  $('#dl').hidden = !parent;
+  $('#undo').disabled = !parent;
+  $('#compare').disabled = !parent;
 }
 
 // ---- 框 ----
@@ -279,7 +296,7 @@ function render() {
     el.onmouseenter = () => document.querySelector('#found li[data-key="' + b.key + '"]')?.classList.add('hl');
     el.onmouseleave = () => document.querySelector('#found li[data-key="' + b.key + '"]')?.classList.remove('hl');
     el.onmousedown = e => e.stopPropagation();
-    el.onclick = e => { e.stopPropagation(); if (!busy) openPop(b.key, b); };
+    el.onclick = e => { e.stopPropagation(); openPop(b.key, b); };
     $('#stage').append(el);
   }
   const fl = $('#found'); fl.innerHTML = '';
@@ -292,7 +309,7 @@ function render() {
     const box = () => document.querySelector('.box[data-key="' + key + '"]');
     li.onmouseenter = () => box()?.classList.add('hl');
     li.onmouseleave = () => box()?.classList.remove('hl');
-    li.onclick = () => { if (!busy) openPop(key, { ...b, key }); };
+    li.onclick = () => openPop(key, { ...b, key });
     fl.append(li);
   });
   if (!cur.boxes.length) fl.innerHTML = '<li class="hint">沒有辨識到字</li>';
@@ -306,15 +323,13 @@ function render() {
     ul.append(li);
   }
   $('#empty').style.display = edits.size ? 'none' : '';
-  $('#go').disabled = !busy && (!edits.size || !modelReady());
-  $('#go').textContent = busy ? '停止' : '換字';
-  $('#model').disabled = $('#ocr').disabled = $('#font').disabled = $('#strength').disabled = busy;
+  $('#go').disabled = !edits.size || !modelReady();
 }
 
 // ---- 拖曳畫框（沒偵測到的字）----
 let start = null;
 $('#stage').onmousedown = e => {
-  if (busy || e.button) return;
+  if (e.button) return;
   const r = $('#img').getBoundingClientRect();
   start = { x:(e.clientX - r.left) / r.width, y:(e.clientY - r.top) / r.height };
   closePop();
@@ -493,33 +508,15 @@ void main(){
   };
 })();
 
-$('#go').onclick = async () => {
-  if (busy) { if (curJob) fetch('/cancel/' + curJob, { method:'POST' }); return status('停止中…'); }
-  busy = true; render(); closePop();
-  fx.start([...edits.values()]);
-  status('送出…'); bar(0);
-  const r = await fetch('/swap', { method:'POST', body:JSON.stringify({ id:cur.id, model:$('#model').value, ocr:ocrId(), font:$('#font').value, strength:$('#strength').value, edits:[...edits.values()], boxes:cur.boxes }) });
+$('#go').onclick = async () => {  // 送出就好，不用等：結果長成版本樹上的新分支，可以接著改別張
+  closePop();
+  const rects = [...edits.values()];
+  const r = await fetch('/swap', { method:'POST', body:JSON.stringify({ id:cur.id, model:$('#model').value, ocr:ocrId(), font:$('#font').value, strength:$('#strength').value, edits:rects, boxes:cur.boxes }) });
   const j = await r.json();
-  if (!r.ok) { busy = false; fx.stop(); render(); return status(j.error, true); }
-  curJob = j.job; poll(j.job); loadJobs();
+  if (!r.ok) return status(j.error, true);
+  jobRects[j.job] = rects; edits.clear(); render();
+  loadJobs();
 };
-async function poll(job) {
-  const s = await (await fetch('/status/' + job)).json();
-  const t = s.elapsed ? '　' + Math.round(s.elapsed) + ' 秒' : '';
-  if (s.state === 'done') {
-    history.push(cur); edits.clear(); busy = false; bar(1);
-    $('#img').addEventListener('load', () => fx.stop(true), { once:true });
-    show({ id:s.result, size:s.size, boxes:s.boxes });
-    return status('完成' + t + (s.font ? '　字型：' + s.font : ''));
-  }
-  if (s.state === 'error') { busy = false; bar(0); fx.stop(); render(); return status(s.error, true); }
-  if (s.state === 'cancelled' || s.state === 'missing') { busy = false; bar(0); fx.stop(); render(); return status('已停止'); }
-  const ps = s.passes > 1 ? '第 ' + s.pass_no + '/' + s.passes + ' 段　' : '';
-  if (s.state === 'running') { bar(s.step / s.total); fx.progress(s.step / s.total); status(ps + '生成 ' + s.step + ' / ' + s.total + t); }
-  else if (s.state === 'loading') status('載入模型' + t);
-  else status('排隊中');
-  setTimeout(() => poll(job), 1000);
-}
 // ---- 工作列表：所有在背後排隊、跑著、跑完的工作 ----
 const STATE = { queued:'排隊', waiting:'排隊', loading:'載入模型', running:'生成', done:'完成', error:'失敗', cancelled:'已停止' };
 let jobsT = 0;
@@ -527,6 +524,15 @@ async function loadJobs() {
   clearTimeout(jobsT);
   let list;
   try { list = await (await fetch('/jobs')).json(); } catch { return; }
+  const before = Object.fromEntries(jobList.map(j => [j.id, j.state]));
+  jobList = list;
+  for (const j of list) if (before[j.id] && before[j.id] !== j.state && cur?.id === j.src) {  // 剛跑完：還停在來源圖、沒在改別的就跳過去
+    if (j.state === 'done' && !edits.size) { fxJob = null; $('#img').addEventListener('load', () => fx.stop(true), { once:true }); goto(j.result); status('完成' + (j.elapsed ? '　' + Math.round(j.elapsed) + ' 秒' : '') + (j.font ? '　字型：' + j.font : '')); }
+    else if (j.state === 'error') status(j.error, true);
+    else if (j.state === 'cancelled') status('已停止');
+  }
+  if (cur) navUI();
+  renderTree(); syncFx();
   $('#jobsH').hidden = !list.length;
   const ul = $('#jobs'); ul.innerHTML = '';
   for (const j of list) {
@@ -543,27 +549,97 @@ async function loadJobs() {
       b.onclick = () => fetch('/cancel/' + j.id, { method:'POST' }).then(loadJobs);
       li.append(b);
     }
-    li.onclick = e => {  // 完成的看結果；其他的看它的原圖，還在跑的接著顯示進度
-      if (e.target.tagName === 'BUTTON' || busy) return;
-      const v = j.state === 'done' ? { id:j.result, size:j.size, boxes:j.boxes } : { id:j.src, boxes:j.src_boxes || [] };
-      if (cur?.id === v.id) return;
-      if (cur) history.push(cur);
-      edits.clear(); show(v); status('');
-      if (active) { busy = true; curJob = j.id; render(); poll(j.id); }
-    };
+    li.onclick = e => { if (e.target.tagName !== 'BUTTON') goto(j.state === 'done' ? j.result : j.src); };  // 完成的看結果，其他的看原圖
     ul.append(li);
   }
   jobsT = setTimeout(loadJobs, list.some(j => ['queued', 'waiting', 'loading', 'running'].includes(j.state)) ? 2000 : 10000);
 }
 loadJobs();
-$('#undo').onclick = () => { if (busy) return; edits.clear(); const prev = history.pop(); show(prev); status(''); };
-const peek = on => { if (history.length) $('#img').src = '/img/' + (on ? original : cur.id) + '.png'; };
+// ---- 版本樹：每張圖一個節點，從任何一張都能再分支出去 ----
+const ACTIVE = ['queued', 'waiting', 'loading', 'running'];
+const parentOf = id => jobList.find(j => j.result === id)?.src;
+function imageInfo(id) {
+  if (id === root?.id) return root;
+  const done = jobList.find(j => j.result === id);
+  if (done) return { id, size:done.size, boxes:done.boxes };
+  const src = jobList.find(j => j.src === id);
+  return { id, boxes:src?.src_boxes || [] };
+}
+function goto(id) {
+  if (!id || cur?.id === id) return;
+  closePop(); edits.clear(); show(imageInfo(id)); status('');
+}
+function renderTree() {
+  const tree = $('#tree');
+  if (!root) return;
+  // 每個節點：圖（完成）或還沒出來的工作（排隊／跑／失敗）
+  const kids = id => jobList.filter(j => j.src === id && j.state !== 'cancelled').sort((a, b) => a.created - b.created);
+  const nodes = [], edges = [];
+  let row = 0;
+  const walk = (id, job, depth, parent) => {
+    const n = { id, job, depth, row };
+    nodes.push(n);
+    if (parent) edges.push([parent, n]);
+    const ks = id ? kids(id) : [];
+    ks.forEach((k, i) => { if (i) row++; walk(k.state === 'done' ? k.result : null, k, depth + 1, n); });
+  };
+  walk(root.id, null, 0, null);
+  const CW = 150, RH = 104, rows = row + 1;
+  document.querySelector('main').style.setProperty('--treeH', Math.min(rows, 2) * RH + 24 + 'px');
+  tree.style.display = 'block';
+  const inner = tree.querySelector('.in');
+  inner.querySelectorAll('.node').forEach(x => x.remove());
+  inner.style.width = (Math.max(...nodes.map(n => n.depth)) + 1) * CW + 'px';
+  inner.style.height = rows * RH + 'px';
+  const svg = inner.querySelector('svg');
+  svg.setAttribute('width', inner.style.width); svg.setAttribute('height', inner.style.height);
+  svg.innerHTML = edges.map(([a, b]) => {
+    const x1 = a.depth * CW + 112, y1 = a.row * RH + 37, x2 = b.depth * CW, y2 = b.row * RH + 37, mx = (x1 + x2) / 2;
+    return '<path d="M' + x1 + ' ' + y1 + ' C' + mx + ' ' + y1 + ' ' + mx + ' ' + y2 + ' ' + x2 + ' ' + y2 + '" stroke="#34343a" stroke-width="2" fill="none"/>';
+  }).join('');
+  for (const n of nodes) {
+    const j = n.job, el = document.createElement('div');
+    const pending = j && ACTIVE.includes(j.state), failed = j?.state === 'error';
+    el.className = 'node' + (n.id && n.id === cur?.id ? ' cur' : '') + (pending ? ' pending' : '') + (failed ? ' failed' : '');
+    el.style.left = n.depth * CW + 'px'; el.style.top = n.row * RH + 'px';
+    el.innerHTML = '<div class="th"></div><div class="lb"></div>';
+    el.querySelector('.th').style.backgroundImage = 'url(/img/' + (n.id || j.src) + '.png)';
+    const lb = el.querySelector('.lb');
+    lb.textContent = !j ? '原圖' : failed ? '失敗：' + j.desc : pending ? (STATE[j.state] + (j.state === 'running' ? ' ' + j.step + '/' + j.total : '')) + '　' + j.desc : j.desc;
+    lb.title = failed ? j.error : j?.desc || '';
+    if (pending) {
+      const pg = document.createElement('div'); pg.className = 'pg';
+      pg.style.width = (j.state === 'running' ? j.step / j.total * 100 : 0) + '%';
+      el.querySelector('.th').append(pg);
+      const x = document.createElement('button'); x.className = 'x'; x.textContent = '停止';
+      x.onclick = e => { e.stopPropagation(); fetch('/cancel/' + j.id, { method:'POST' }).then(loadJobs); };
+      el.querySelector('.th').append(x);
+    }
+    el.onclick = () => goto(n.id || j.src);
+    inner.append(el);
+  }
+}
+// 正在看的圖有工作在跑：顯示合成動畫和進度
+let fxJob = null;
+function syncFx() {
+  const j = cur && jobList.find(j => j.src === cur.id && ACTIVE.includes(j.state));
+  if (!j) { if (fxJob) { fx.stop(); fxJob = null; bar(0); } return; }
+  if (fxJob !== j.id && jobRects[j.id]) { fx.start(jobRects[j.id]); fxJob = j.id; }
+  const t = j.elapsed ? '　' + Math.round(j.elapsed) + ' 秒' : '';
+  const ps = j.passes > 1 ? '第 ' + j.pass_no + '/' + j.passes + ' 段　' : '';
+  if (j.state === 'running') { bar(j.step / j.total); fx.progress(j.step / j.total); status(ps + '生成 ' + j.step + ' / ' + j.total + t); }
+  else if (j.state === 'loading') status('載入模型' + t);
+  else status('排隊中');
+}
+$('#undo').onclick = () => goto(parentOf(cur.id));
+const peek = on => { if (root) $('#img').src = '/img/' + (on ? root.id : cur.id) + '.png'; };
 $('#compare').onmousedown = () => peek(true);
 $('#compare').onmouseup = $('#compare').onmouseleave = () => peek(false);
 
 $('#font').onchange = () => localStorage.font = $('#font').value;
 $('#strength').onchange = () => localStorage.strength = $('#strength').value;
 loadModels();
+if (localStorage.root) { root = JSON.parse(localStorage.root); fileName = root.name || 'image'; resetView(); show(root); }
 function status(t, err) { $('#status').textContent = t || ''; $('#status').className = err ? 'err' : ''; }
 function bar(f) { $('#bar div').style.width = f * 100 + '%'; }
 </script>

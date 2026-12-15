@@ -22,7 +22,19 @@ DEFAULT_MODEL = 'turbo-8'
 downloads = {}  # model id → {'state': 'running'|'error', 'error': ...}
 PORT = int(os.environ.get('PORT', 5197))
 TARGET_AREA = 1024 * 1024
-jobs = {}
+JOBS = os.path.join(WORK, 'jobs.json')  # 版本樹靠工作紀錄（從哪張圖→產出哪張圖），重開伺服器也要留著
+jobs = json.load(open(JOBS)) if os.path.exists(JOBS) else {}
+for _j in jobs.values():
+    if _j['state'] not in ('done', 'error', 'cancelled'):
+        _j.update(state='error', error='伺服器重開，工作中斷')
+
+
+def save_jobs():
+    with open(JOBS + '.tmp', 'w') as f:
+        json.dump(jobs, f, ensure_ascii=False)
+    os.replace(JOBS + '.tmp', JOBS)
+
+
 lock = threading.Lock()  # 一次只跑一個生成，記憶體吃不下兩個
 
 
@@ -307,6 +319,7 @@ def image_crop(W, H, e):
     m = max(64, 0.5 * max(x1 - x0, y1 - y0))
     cx0, cy0, cx1, cy1 = max(0, int(x0 - m)), max(0, int(y0 - m)), min(W, int(x1 + m)), min(H, int(y1 + m))
     s = (TARGET_AREA / ((cx1 - cx0) * (cy1 - cy0))) ** 0.5
+    s = min(s, max(1.0, 512 / max(cx1 - cx0, cy1 - cy0)))  # 小區塊不放大到 1MP：步數時間跟像素數成正比
     tw, th = max(32, round((cx1 - cx0) * s / 32) * 32), max(32, round((cy1 - cy0) * s / 32) * 32)
     return (cx0, cy0, cx1, cy1), (tw, th), (x0 - cx0, y0 - cy0, x1 - cx0, y1 - cy0)
 
@@ -317,7 +330,8 @@ def run_job(jid, src, edits, model, oid, opts):
         base = Image.open(src).convert('RGB')
         W, H = base.size
         _, _, repo, base_model, _ = model
-        common = ['--model', model_path(repo), '--base-model', base_model, '--low-ram']
+        common = ['--model', model_path(repo), '--base-model', base_model, *(['--low-ram'] if '8bit' in repo else []),
+                  '--compute-precision', 'float16']  # 只有 8-bit 會 Metal OOM；M1 的 bf16 很慢，運算改 fp16
         images = [e for e in edits if e.get('type') == 'image']
         texts = [e for e in edits if e.get('type') != 'image']
         passes = len(images) + bool(texts)
@@ -365,6 +379,7 @@ def run_job(jid, src, edits, model, oid, opts):
     except Exception as ex:
         j.update(state='error', error=str(ex))
     j['ended'] = time.time()
+    save_jobs()
 
 
 def job_view(j):
@@ -456,6 +471,7 @@ class H(BaseHTTPRequestHandler):
                                 else f"{e.get('old') or '…'}→{e['new']}" for e in edits)
                 jobs[jid] = {'state': 'queued', 'id': jid, 'created': time.time(), 'desc': desc, 'src': req['id'],
                              'src_boxes': req.get('boxes', [])}
+                save_jobs()
                 threading.Thread(target=run_job, daemon=True,
                                  args=(jid, os.path.join(WORK, req['id'] + '.png'), edits, model, req.get('ocr', DEFAULT_OCR),
                                        {'font': req.get('font', 'auto'), 'strength': req.get('strength', 'medium')})).start()
