@@ -32,6 +32,10 @@
   #edits .o { color:var(--dim); text-decoration:line-through; font-size:12px; }
   #edits .n { color:var(--ok); }
   #edits .x { grid-row:span 2; align-self:center; background:none; border:none; color:var(--dim); padding:2px 6px; }
+  select { width:100%; background:#111; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font-size:13px; }
+  #dlRow { display:flex; flex-direction:column; gap:6px; }
+  .bar { height:6px; background:#111; border-radius:3px; overflow:hidden; }
+  .bar div { height:100%; width:0; background:var(--acc); transition:width .4s; }
   #bar { height:6px; background:#111; border-radius:3px; overflow:hidden; }
   #bar div { height:100%; width:0; background:var(--acc); transition:width .4s; }
   #status { color:var(--dim); font-size:12px; font-variant-numeric:tabular-nums; min-height:18px; }
@@ -47,12 +51,16 @@
   <div id="stage"><img id="img"><div id="draft"></div></div>
   <div id="pop">
     <div class="old"></div>
-    <input type="text" id="newText">
+    <input type="text" id="oldText" placeholder="原文（辨識錯可以改）">
+    <input type="text" id="newText" placeholder="新字" style="margin-top:6px">
     <div class="row"><button class="primary" id="ok">確定</button><button id="cancel">取消</button><span class="spacer"></span><button id="del">不改</button></div>
   </div>
   <input type="file" id="file" accept="image/*,.heic,.heif" hidden>
 </main>
 <aside>
+  <h2>模型</h2>
+  <select id="model"></select>
+  <div id="dlRow" hidden><button id="dlBtn"></button><div id="dlBar" class="bar"><div></div></div></div>
   <h2>要換的字</h2>
   <ul id="edits"></ul>
   <div class="hint" id="empty">點圖上的框填新字；沒框到的字，在圖上拖曳畫框。</div>
@@ -71,6 +79,36 @@ let fileName = 'image';
 let edits = new Map();   // key → {x,y,w,h,old,new}
 let editing = null;
 let busy = false;
+
+// ---- 模型 ----
+let models = [];
+async function loadModels() {
+  const j = await (await fetch('/models')).json();
+  models = j.models;
+  const sel = $('#model'), keep = sel.value || localStorage.model || j.default;
+  sel.innerHTML = '';
+  for (const m of models) {
+    const o = document.createElement('option');
+    o.value = m.id;
+    o.textContent = m.label + (m.ready ? '' : m.downloading ? '（下載中）' : '（未下載 ' + m.gb + 'GB）');
+    sel.append(o);
+  }
+  sel.value = models.some(m => m.id === keep) ? keep : j.default;
+  modelUI();
+  if (models.some(m => m.downloading)) setTimeout(loadModels, 3000);
+}
+function modelUI() {
+  const m = models.find(m => m.id === $('#model').value);
+  localStorage.model = m.id;
+  $('#dlRow').hidden = m.ready;
+  $('#dlBtn').disabled = m.downloading;
+  $('#dlBtn').textContent = m.downloading ? '下載中 ' + Math.round(m.progress * 100) + '%' : m.error ? '下載失敗，重試' : '下載 ' + m.gb + 'GB';
+  $('#dlBar div').style.width = m.progress * 100 + '%';
+  if (cur) render();
+}
+$('#model').onchange = modelUI;
+$('#dlBtn').onclick = async () => { await fetch('/download/' + $('#model').value, { method:'POST' }); loadModels(); };
+const modelReady = () => models.find(m => m.id === $('#model').value)?.ready;
 
 // ---- 上傳 ----
 const pickFile = () => $('#file').click();
@@ -131,7 +169,8 @@ function render() {
     ul.append(li);
   }
   $('#empty').style.display = edits.size ? 'none' : '';
-  $('#go').disabled = busy || !edits.size;
+  $('#go').disabled = busy || !edits.size || !modelReady();
+  $('#model').disabled = busy;
 }
 
 // ---- 拖曳畫框（沒偵測到的字）----
@@ -160,7 +199,8 @@ addEventListener('mouseup', () => {
 function openPop(key, b) {
   editing = { key, b };
   const p = $('#pop'), r = $('#img').getBoundingClientRect(), m = $('main').getBoundingClientRect();
-  p.querySelector('.old').textContent = b.text ? '原文：' + b.text : '手動框：填這塊要變成的字';
+  p.querySelector('.old').textContent = b.text ? '原文（辨識錯可以改）→ 新字' : '手動框：原文可留空';
+  $('#oldText').value = edits.get(key)?.old ?? b.text ?? '';
   $('#newText').value = edits.get(key)?.new ?? b.text ?? '';
   p.style.display = 'block';
   const left = r.left - m.left + $('main').scrollLeft + b.x * r.width;
@@ -173,8 +213,8 @@ function openPop(key, b) {
 function closePop() { $('#pop').style.display = 'none'; editing = null; }
 function confirmPop() {
   if (!editing) return;
-  const { key, b } = editing, v = $('#newText').value.trim();
-  if (v && v !== b.text) edits.set(key, { x:b.x, y:b.y, w:b.w, h:b.h, old:b.text, new:v });
+  const { key, b } = editing, v = $('#newText').value.trim(), old = $('#oldText').value.trim();
+  if (v && v !== old) edits.set(key, { x:b.x, y:b.y, w:b.w, h:b.h, old, new:v });
   else edits.delete(key);
   closePop(); render();
 }
@@ -184,18 +224,20 @@ $('#del').onclick = () => { edits.delete(editing.key); closePop(); render(); };
 $('#pop').onmousedown = e => e.stopPropagation();
 // 注音選字的 Enter 不送出
 let composingEnd = 0;
-$('#newText').addEventListener('compositionend', () => composingEnd = Date.now());
-$('#newText').addEventListener('keydown', e => {
+for (const el of [$('#oldText'), $('#newText')]) {
+el.addEventListener('compositionend', () => composingEnd = Date.now());
+el.addEventListener('keydown', e => {
   if (e.key === 'Escape') closePop();
   if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || Date.now() - composingEnd < 100) return;
   e.preventDefault(); confirmPop();
 });
+}
 
 // ---- 換字 ----
 $('#go').onclick = async () => {
   busy = true; render(); closePop();
   status('送出…'); bar(0);
-  const r = await fetch('/swap', { method:'POST', body:JSON.stringify({ id:cur.id, edits:[...edits.values()] }) });
+  const r = await fetch('/swap', { method:'POST', body:JSON.stringify({ id:cur.id, model:$('#model').value, edits:[...edits.values()] }) });
   const j = await r.json();
   if (!r.ok) { busy = false; render(); return status(j.error, true); }
   poll(j.job);
@@ -219,6 +261,7 @@ const peek = on => { if (history.length) $('#img').src = '/img/' + (on ? origina
 $('#compare').onmousedown = () => peek(true);
 $('#compare').onmouseup = $('#compare').onmouseleave = () => peek(false);
 
+loadModels();
 function status(t, err) { $('#status').textContent = t || ''; $('#status').className = err ? 'err' : ''; }
 function bar(f) { $('#bar div').style.width = f * 100 + '%'; }
 </script>

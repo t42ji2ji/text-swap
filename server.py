@@ -1,5 +1,5 @@
 """換字網頁：拖圖 → Vision 抓字框 → 點框填新字 → 只重畫那幾塊，貼回原圖。"""
-import json, os, re, subprocess, sys, threading, time, uuid, glob
+import json, os, re, subprocess, threading, time, uuid, glob
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import numpy as np
 from PIL import Image, ImageOps, ImageDraw
@@ -7,12 +7,61 @@ from PIL import Image, ImageOps, ImageDraw
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.expanduser('~/Library/Caches/text-swap')
 MFLUX = os.path.expanduser('~/.local/bin/mflux-generate-qwen-2.1-edit')
-MODEL = (glob.glob(os.path.expanduser(
-    '~/.cache/huggingface/hub/models--OsaurusAI--Qwen-Image-2.1-Turbo-mflux-8bit/snapshots/*')) or [''])[0]
+HUB = os.path.expanduser('~/.cache/huggingface/hub')
+MODELS = [  # id, 選單文字, repo, mflux base model, 大小 GB
+    ('turbo-4', 'Turbo 4-bit · 8 步 · 約 5 分鐘', 'OsaurusAI/Qwen-Image-2.1-Turbo-mflux-4bit', 'qwen-image-2.1-turbo', 10.6),
+    ('turbo-6', 'Turbo 6-bit · 8 步', 'OsaurusAI/Qwen-Image-2.1-Turbo-mflux-6bit', 'qwen-image-2.1-turbo', 14.5),
+    ('turbo-8', 'Turbo 8-bit · 8 步 · 約 13 分鐘', 'OsaurusAI/Qwen-Image-2.1-Turbo-mflux-8bit', 'qwen-image-2.1-turbo', 18.5),
+    ('base-4', '標準 4-bit · 40 步 · 很慢', 'OsaurusAI/Qwen-Image-2.1-mflux-4bit', 'qwen-image-2.1', 10.6),
+    ('base-8', '標準 8-bit · 40 步 · 很慢', 'OsaurusAI/Qwen-Image-2.1-mflux-8bit', 'qwen-image-2.1', 18.5),
+]
+DEFAULT_MODEL = 'turbo-8'
+downloads = {}  # model id → {'state': 'running'|'error', 'error': ...}
 PORT = int(os.environ.get('PORT', 5197))
 TARGET_AREA = 1024 * 1024
 jobs = {}
 lock = threading.Lock()  # 一次只跑一個生成，記憶體吃不下兩個
+
+
+def model_dir(repo):
+    return os.path.join(HUB, 'models--' + repo.replace('/', '--'))
+
+
+def model_bytes(repo):
+    total = 0
+    for f in glob.glob(os.path.join(model_dir(repo), 'blobs', '*')):
+        total += os.path.getsize(f)
+    return total
+
+
+def model_path(repo):
+    """下載完整才回傳 snapshot 路徑，否則 None：每個檔案都要真的存在（symlink 指得到），總大小要對。"""
+    gb = next(m[4] for m in MODELS if m[2] == repo)
+    for snap in glob.glob(os.path.join(model_dir(repo), 'snapshots', '*')):
+        files = [f for f in glob.glob(os.path.join(snap, '**', '*'), recursive=True) if not os.path.isdir(f)]
+        if files and all(os.path.exists(f) for f in files) and sum(map(os.path.getsize, files)) > gb * 1e9 * 0.95:
+            return snap
+    return None
+
+
+def models_info():
+    out = []
+    for mid, label, repo, base, gb in MODELS:
+        d = downloads.get(mid, {})
+        out.append({'id': mid, 'label': label, 'gb': gb, 'ready': bool(model_path(repo)) and d.get('state') != 'running',
+                    'downloading': d.get('state') == 'running', 'error': d.get('error'),
+                    'progress': min(1, model_bytes(repo) / (gb * 1e9))})
+    return {'default': DEFAULT_MODEL, 'models': out}
+
+
+def download(mid):
+    repo = next(m[2] for m in MODELS if m[0] == mid)
+    try:
+        from huggingface_hub import snapshot_download
+        snapshot_download(repo, max_workers=16)
+        downloads[mid] = {'state': 'done'}
+    except Exception as ex:
+        downloads[mid] = {'state': 'error', 'error': str(ex)[-300:]}
 
 
 def load_image(src, dst):
@@ -98,7 +147,7 @@ def prompt_for(edits):
     return '；'.join(parts) + '。保持原本的字體、顏色、大小、粗細和排版，其他部分完全不變。'
 
 
-def run_job(jid, src, edits):
+def run_job(jid, src, edits, model):
     j = jobs[jid]
     try:
         base = Image.open(src).convert('RGB')
@@ -113,7 +162,8 @@ def run_job(jid, src, edits):
         jd = os.path.join(WORK, jid)
         crop.resize((tw, th), Image.LANCZOS).save(jd + '-crop.png')
         mask.resize((tw, th), Image.NEAREST).save(jd + '-mask.png')
-        cmd = [MFLUX, '--model', MODEL, '--base-model', 'qwen-image-2.1-turbo',
+        _, _, repo, base_model, _ = model
+        cmd = [MFLUX, '--model', model_path(repo), '--base-model', base_model,
                '--image-paths', jd + '-crop.png', '--mask-image', jd + '-mask.png',
                '--width', str(tw), '--height', str(th),
                '--prompt', prompt_for(edits), '--output', jd + '-gen.png']
@@ -168,6 +218,8 @@ class H(BaseHTTPRequestHandler):
             f = os.path.join(WORK, m[1] + '.png')
             if os.path.exists(f):
                 return self.send(200, open(f, 'rb').read(), 'image/png')
+        if self.path == '/models':
+            return self.send(200, models_info())
         if m := re.fullmatch(r'/status/(\w+)', self.path):
             j = dict(jobs.get(m[1], {'state': 'missing'}))
             if 'started' in j:
@@ -186,15 +238,23 @@ class H(BaseHTTPRequestHandler):
                 load_image(raw, dst)
                 size, boxes = upright(dst)
                 return self.send(200, {'id': iid, 'size': size, 'boxes': boxes})
+            if m := re.fullmatch(r'/download/([\w-]+)', self.path):
+                if any(x[0] == m[1] for x in MODELS) and downloads.get(m[1], {}).get('state') != 'running':
+                    downloads[m[1]] = {'state': 'running'}
+                    threading.Thread(target=download, args=(m[1],), daemon=True).start()
+                return self.send(200, models_info())
             if self.path == '/swap':
                 req = json.loads(self.body())
                 edits = [e for e in req['edits'] if e['new'].strip()]
                 if not edits:
                     return self.send(400, {'error': '沒有要改的字'})
+                model = next((m for m in MODELS if m[0] == req.get('model', DEFAULT_MODEL)), None)
+                if not model or not model_path(model[2]):
+                    return self.send(400, {'error': '這個模型還沒下載'})
                 jid = uuid.uuid4().hex[:8]
                 jobs[jid] = {'state': 'queued'}
                 threading.Thread(target=run_job, daemon=True,
-                                 args=(jid, os.path.join(WORK, req['id'] + '.png'), edits)).start()
+                                 args=(jid, os.path.join(WORK, req['id'] + '.png'), edits, model)).start()
                 return self.send(200, {'job': jid})
         except Exception as ex:
             return self.send(500, {'error': str(ex)})
@@ -203,7 +263,5 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     os.makedirs(WORK, exist_ok=True)
-    if not MODEL:
-        sys.exit('找不到模型')
     print(f'http://localhost:{PORT}', flush=True)
     ThreadingHTTPServer(('127.0.0.1', PORT), H).serve_forever()
