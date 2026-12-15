@@ -329,8 +329,8 @@ addEventListener('mousemove', e => {
 });
 addEventListener('mouseup', () => {
   if (!start) return;
-  const b = start.box; start = null; $('#draft').style.display = 'none';
-  if (!b || b.w <= 0.01 || b.h <= 0.01) return;
+  const b = start.box; start = null;
+  if (!b || b.w <= 0.01 || b.h <= 0.01) return $('#draft').style.display = 'none';  // 框線留著，直到小視窗關掉
   // 圈住幾個辨識框：合成一個項目，原文照左到右接起來
   const hit = cur.boxes.map((o, i) => ({ ...o, key:'d' + i }))
     .filter(o => o.x + o.w / 2 > b.x && o.x + o.w / 2 < b.x + b.w && o.y + o.h / 2 > b.y && o.y + o.h / 2 < b.y + b.h)
@@ -388,7 +388,7 @@ function openPop(key, b) {
   $('#del').style.display = edits.has(key) ? '' : 'none';
   if (ed?.type !== 'image') { $('#newText').focus(); $('#newText').select(); }
 }
-function closePop() { $('#pop').style.display = 'none'; editing = null; }
+function closePop() { $('#pop').style.display = 'none'; $('#draft').style.display = 'none'; editing = null; }
 function confirmPop() {
   if (!editing) return;
   const { key, b } = editing, v = $('#newText').value.trim(), old = $('#oldText').value.trim();
