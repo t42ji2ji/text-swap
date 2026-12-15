@@ -18,7 +18,7 @@
   #loading[hidden] { display:none; }
   .spin { width:34px; height:34px; border:3px solid var(--line); border-top-color:var(--acc); border-radius:50%; animation:spin .8s linear infinite; }
   @keyframes spin { to { transform:rotate(360deg); } }
-  #stage img { display:block; max-width:calc(100vw - 360px); max-height:calc(100vh - 48px); }
+  #stage img { -webkit-user-drag:none; display:block; max-width:calc(100vw - 360px); max-height:calc(100vh - 48px); }
   .box { position:absolute; border:1.5px solid rgba(255,176,32,.55); border-radius:3px; cursor:pointer; }
   .box:hover { background:rgba(255,176,32,.15); border-color:var(--acc); }
   .box.edited { border-color:var(--ok); background:rgba(76,195,138,.18); }
@@ -77,7 +77,7 @@
 <body>
 <main>
   <div id="drop">拖圖片進來<br><span class="hint">JPG / PNG / HEIC</span></div>
-  <div id="stage"><img id="img"><canvas id="fx"></canvas><div id="draft"></div></div>
+  <div id="stage"><img id="img" draggable="false"><canvas id="fx"></canvas><div id="draft"></div></div>
   <div id="loading" hidden><div class="spin"></div><span></span></div>
   <div id="pop">
     <div class="tabs"><button data-tab="text" class="on">文字</button><button data-tab="image">圖片</button></div>
@@ -195,6 +195,7 @@ $('#drop').onclick = pickFile;
 $('#open').onclick = () => { if (!busy) pickFile(); };
 $('#file').onchange = e => { e.target.files[0] && upload(e.target.files[0]); e.target.value = ''; };
 const refMode = () => $('#pop').style.display === 'block' && !$('#tabImage').hidden;  // 換圖視窗開著時，拖進來的圖當參考圖
+addEventListener('dragstart', e => e.preventDefault());  // 頁面上的圖不能被拖成檔案，拖曳只用來畫框
 addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); $('#refDrop').classList.toggle('over', refMode()); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) { document.body.classList.remove('dragging'); $('#refDrop').classList.remove('over'); } });
 addEventListener('drop', e => {
