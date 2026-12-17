@@ -4,6 +4,19 @@
 
 啟動：`swaptext`（~/.local/bin/swaptext → `uv run --project . python3 server.py`），開 http://localhost:5197
 
+## 怎麼用
+
+<p>
+<img src="docs/intro/1.png" width="32%">
+<img src="docs/intro/2.png" width="32%">
+<img src="docs/intro/3.png" width="32%">
+</p>
+<p>
+<img src="docs/intro/4.png" width="32%">
+<img src="docs/intro/5.png" width="32%">
+<img src="docs/intro/6.png" width="32%">
+</p>
+
 - `ocr.swift`：macOS Vision，用來判斷讀字方向（也可選來辨識）。第一次用 `swiftc -O ocr.swift -o ocr` 編譯
 - 文字辨識：PP-OCRv6 small／medium、PP-OCRv5 server（RapidOCR），網頁下拉選，沒下載的會問；繁體圖上吐出的簡體字用 OpenCC 轉回
 - 換字模型：Qwen-Image-2.1 Turbo／標準版 4/6/8-bit，網頁下拉選，沒下載的會問；生圖由 mflux 指令（`uv tool install mflux`）執行
