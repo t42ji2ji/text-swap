@@ -211,7 +211,7 @@ async function loadModels() {
     for (const m of info[p.list]) {
       const o = document.createElement('option');
       o.value = m.id;
-      o.textContent = m.label + (m.ready ? '' : m.downloading ? '（下載中）' : '（未下載 ' + (m.gb >= 1 ? m.gb + 'GB' : Math.round(m.gb * 1000) + 'MB') + '）');
+      o.textContent = m.label + (m.id === info[p.def] ? '（推薦）' : '') + (m.ready ? '' : m.downloading ? '（下載中）' : '（未下載 ' + (m.gb >= 1 ? m.gb + 'GB' : Math.round(m.gb * 1000) + 'MB') + '）');
       sel.append(o);
     }
     sel.value = info[p.list].some(m => m.id === keep) ? keep : info[p.def];
