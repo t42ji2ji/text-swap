@@ -86,13 +86,17 @@
   .spacer { flex:1; }
   a.dl { color:var(--acc); }
   .hint { color:var(--dim); font-size:12px; }
+  #stage #pv { position:absolute; display:none; pointer-events:none; max-width:none; max-height:none; }  /* 生成中的中間結果 */
+  #fit { position:absolute; right:16px; bottom:calc(var(--treeH, 0px) + 16px); z-index:4; width:32px; height:32px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:8px; }
+  #fit[hidden] { display:none; }
 </style>
 </head>
 <body>
 <main>
   <div id="drop">拖圖片進來<br><span class="hint">JPG / PNG / HEIC</span></div>
-  <div id="stage"><img id="img" draggable="false"><canvas id="fx"></canvas><div id="draft"></div></div>
+  <div id="stage"><img id="img" draggable="false"><img id="pv" draggable="false"><canvas id="fx"></canvas><div id="draft"></div></div>
   <div id="tree"><div class="in"><svg></svg></div></div>
+  <button id="fit" title="回正" aria-label="回正" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
   <div id="loading" hidden><div class="spin"></div><span></span></div>
   <div id="pop">
     <div class="tabs"><button data-tab="text" class="on">文字</button><button data-tab="image">圖片</button></div>
@@ -271,6 +275,7 @@ function show(j) {
   $('#stage').style.display = 'block';
   $('#img').src = '/img/' + j.id + '.png';
   $('#dl').href = '/img/' + j.id + '.png';
+  $('#fit').hidden = false;
   navUI(); render(); renderTree(); syncFx();
 }
 function navUI() {
@@ -606,7 +611,7 @@ function renderTree() {
     el.innerHTML = '<div class="th"></div><div class="lb"></div>';
     el.querySelector('.th').style.backgroundImage = 'url(/img/' + (n.id || j.src) + '.png)';
     const lb = el.querySelector('.lb');
-    lb.textContent = !j ? '原圖' : failed ? '失敗：' + j.desc : pending ? (STATE[j.state] + (j.state === 'running' ? ' ' + j.step + '/' + j.total : '')) + '　' + j.desc : j.desc;
+    lb.textContent = !j ? '原圖' : failed ? '失敗：' + j.desc : pending ? (STATE[j.state] + (j.state === 'running' ? ' ' + j.step + '/' + j.total : '') + (j.elapsed ? ' · ' + Math.round(j.elapsed) + 's' : '')) + '　' + j.desc : j.desc;
     lb.title = failed ? j.error : j?.desc || '';
     if (pending) {
       const pg = document.createElement('div'); pg.className = 'pg';
@@ -624,7 +629,23 @@ function renderTree() {
 let fxJob = null;
 function syncFx() {
   const j = cur && jobList.find(j => j.src === cur.id && ACTIVE.includes(j.state));
-  if (!j) { if (fxJob) { fx.stop(); fxJob = null; bar(0); } return; }
+  const pv = $('#pv');
+  if (!j) { pv.style.display = 'none'; pv.style.webkitMaskImage = pv.style.maskImage = ''; delete pv.dataset.src; if (fxJob) { fx.stop(); fxJob = null; bar(0); } return; }
+  if (j.state === 'running' && j.step >= j.total / 2 && j.pv_box && pv.dataset.src !== j.id + '/' + j.step) {  // 後半段的中間結果蓋在框上（前半段幾乎全是雜訊）
+    pv.dataset.src = j.id + '/' + j.step;
+    pv.onload = () => {
+      const [x, y, w, h] = j.pv_box, rs = jobRects[j.id];
+      Object.assign(pv.style, { display:'block', left:x*100+'%', top:y*100+'%', width:w*100+'%', height:h*100+'%' });
+      if (rs) {  // 只露出框內，框外不蓋雜訊
+        const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1' preserveAspectRatio='none'>"
+          + rs.map(r => "<rect x='" + (r.x - x) / w + "' y='" + (r.y - y) / h + "' width='" + r.w / w + "' height='" + r.h / h + "'/>").join('') + '</svg>';
+        pv.style.webkitMaskImage = pv.style.maskImage = 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")';
+        pv.style.webkitMaskSize = pv.style.maskSize = '100% 100%';
+      }
+      fx.stop();
+    };
+    pv.src = '/preview/' + j.id + '?s=' + j.step;
+  }
   if (fxJob !== j.id && jobRects[j.id]) { fx.start(jobRects[j.id]); fxJob = j.id; }
   const t = j.elapsed ? '　' + Math.round(j.elapsed) + ' 秒' : '';
   const ps = j.passes > 1 ? '第 ' + j.pass_no + '/' + j.passes + ' 段　' : '';
@@ -632,6 +653,7 @@ function syncFx() {
   else if (j.state === 'loading') status('載入模型' + t);
   else status('排隊中');
 }
+$('#fit').onclick = resetView;
 $('#undo').onclick = () => goto(parentOf(cur.id));
 const peek = on => { if (root) $('#img').src = '/img/' + (on ? root.id : cur.id) + '.png'; };
 $('#compare').onmousedown = () => peek(true);

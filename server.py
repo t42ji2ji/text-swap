@@ -304,6 +304,9 @@ def run_mflux(j, cmd):
         if j.get('cancelled'):
             raise Cancelled()
         j.update(state='loading', started=j.get('started') or time.time(), step=0)
+        out = cmd[cmd.index('--output') + 1]
+        j['pv_dir'] = out[:-len('-gen.png')] + '-steps'  # 每一步的中間結果，網頁拿來邊跑邊看
+        cmd = cmd + ['--stepwise-image-output-dir', j['pv_dir']]
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         procs[j['id']] = p
         buf, log = b'', b''
@@ -363,6 +366,7 @@ def run_job(jid, src, edits, model, oid, opts):
             j['pass_no'] += 1
             box, (tw, th), r = image_crop(W, H, e)
             crop = base.crop(box)
+            j['pv_box'] = [box[0] / W, box[1] / H, (box[2] - box[0]) / W, (box[3] - box[1]) / H]  # 中間結果貼在畫面上的位置
             mask = Image.new('L', crop.size, 0)
             ImageDraw.Draw(mask).rectangle(r, fill=255)
             outer = mask.copy()  # klein 會把東西畫滿框、超出一點：框附近有變的也貼回
@@ -393,6 +397,7 @@ def run_job(jid, src, edits, model, oid, opts):
             j['pass_no'] += 1
             (cx0, cy0, cx1, cy1), (tw, th), _ = plan(W, H, texts)
             crop = base.crop((cx0, cy0, cx1, cy1))
+            j['pv_box'] = [cx0 / W, cy0 / H, (cx1 - cx0) / W, (cy1 - cy0) / H]
             px = lambda bx: (bx['x'] * W - cx0, bx['y'] * H - cy0, (bx['x'] + bx['w']) * W - cx0, (bx['y'] + bx['h']) * H - cy0)
             gedits = [{'px': px(e), 'chars': [px(c) for c in e.get('chars') or []], 'old': e.get('old') or '', 'new': e['new']}
                       for e in texts]
@@ -445,10 +450,16 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/':
             return self.send(200, open(os.path.join(HERE, 'index.html'), 'rb').read(), 'text/html; charset=utf-8')
+        if (m := re.fullmatch(r'/v/(\w+)', self.path)) and os.path.exists(f := os.path.join(HERE, 'variants', m[1] + '.html')):
+            return self.send(200, open(f, 'rb').read(), 'text/html; charset=utf-8')  # 介面改版的候選，比較完就刪
         if m := re.fullmatch(r'/img/(\w+)\.png', self.path):
             f = os.path.join(WORK, m[1] + '.png')
             if os.path.exists(f):
                 return self.send(200, open(f, 'rb').read(), 'image/png')
+        if (m := re.fullmatch(r'/preview/(\w+)(\?.*)?', self.path)) and (d := jobs.get(m[1], {}).get('pv_dir')):
+            steps = sorted(glob.glob(os.path.join(d, '*_step*of*.png')), key=lambda f: int(re.search(r'_step(\d+)of', f)[1]))
+            if steps:
+                return self.send(200, open(steps[-1], 'rb').read(), 'image/png')
         if self.path == '/models':
             return self.send(200, dict(models_info(), fonts=list(guide.FONTS)))
         if m := re.fullmatch(r'/status/(\w+)', self.path):
