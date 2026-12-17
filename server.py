@@ -408,9 +408,12 @@ def run_job(jid, src, edits, model, oid, opts):
             news = '、'.join(f"「{e['new']}」" for e in texts)
             prompt = (f'圖中{news}已經放在正確的位置和大小。只把這些字修飾得像原本就印在圖上：'
                       '筆畫粗細、墨色、邊緣的清晰度和紙面質感要和周圍的字一致。字的內容、大小、位置都不要改，其他部分完全不變。')
-            run_mflux(j, [MFLUX, *common, '--image-paths', jd + '-crop.png', '--mask-image', jd + '-mask.png',
-                          '--width', str(tw), '--height', str(th), '--strength', str(STRENGTH.get(opts.get('strength'), 0.5)),
-                          '--prompt', prompt, '--output', jd + '-gen.png'])
+            if opts.get('strength') == 'none':  # 不修飾：直接用打底圖，一兩秒就好
+                guide_img.save(jd + '-gen.png')
+            else:
+                run_mflux(j, [MFLUX, *common, '--image-paths', jd + '-crop.png', '--mask-image', jd + '-mask.png',
+                              '--width', str(tw), '--height', str(th), '--strength', str(STRENGTH.get(opts.get('strength'), 0.5)),
+                              '--prompt', prompt, '--output', jd + '-gen.png'])
             base = paste_back(base, crop, jd + '-gen.png', mask, (cx0, cy0))
         rid = uuid.uuid4().hex[:8]
         base.save(os.path.join(WORK, rid + '.png'))
