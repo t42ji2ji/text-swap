@@ -204,7 +204,7 @@ const pickers = [
 async function loadModels() {
   info = await (await fetch('/models')).json();
   if ($('#font').options.length === 1) for (const f of info.fonts) $('#font').append(new Option(f, f));
-  $('#font').value = localStorage.font || 'auto'; $('#strength').value = localStorage.mod || 'none';  // 新 key：舊的「中／輕」記憶不沿用，預設改成無
+  $('#font').value = localStorage.font || '全字庫正宋'; $('#strength').value = localStorage.mod || 'none';  // 新 key：舊的「中／輕」記憶不沿用，預設改成無
   for (const p of pickers) {
     const sel = $(p.sel), keep = sel.value || localStorage[p.store] || info[p.def];
     sel.innerHTML = '';
