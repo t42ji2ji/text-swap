@@ -262,7 +262,8 @@ $('main').addEventListener('mousedown', e => {
 }, true);
 addEventListener('mousemove', e => { if (pan) { view.tx = e.clientX - pan.x; view.ty = e.clientY - pan.y; applyView(); } });
 addEventListener('mouseup', () => { pan = null; });
-$('main').addEventListener('dblclick', e => { if (e.target === $('main')) resetView(); });
+$('main').addEventListener('dblclick', e => { if (!e.target.closest('.box, #pop, #tree')) resetView(); });  // 圖跑掉時雙擊畫布或按 0 回正
+addEventListener('keydown', e => { if (e.key === '0' && !typing()) resetView(); });
 
 function show(j) {
   cur = j;
