@@ -573,6 +573,9 @@ function imageInfo(id) {
 }
 function goto(id) {
   if (!id || cur?.id === id) return;
+  let top = id;  // 換到別棵樹的圖：版本樹跟著換成那張圖的原圖
+  while (parentOf(top)) top = parentOf(top);
+  if (top !== root?.id) { root = { ...imageInfo(top), name:fileName }; localStorage.root = JSON.stringify(root); resetView(); setTimeout(loadJobs); }
   closePop(); edits.clear(); show(imageInfo(id)); status('');
 }
 function renderTree() {
