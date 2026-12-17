@@ -248,7 +248,7 @@ let view = { s:1, tx:0, ty:0 }, space = false, pan = null;
 function applyView() { $('#stage').style.transform = 'translate(' + view.tx + 'px,' + view.ty + 'px) scale(' + view.s + ')'; }
 function resetView() { view = { s:1, tx:0, ty:0 }; applyView(); }
 $('main').addEventListener('wheel', e => {
-  if (!cur) return;
+  if (!cur || e.target.closest('#tree, .jobsp, #pop')) return;  // 版本樹、工作清單用滾輪捲動，不縮放圖
   e.preventDefault(); closePop();
   const r = $('#stage').getBoundingClientRect();
   const s2 = Math.min(Math.max(view.s * Math.exp(-e.deltaY * 0.0015), 0.2), 20);
@@ -654,6 +654,10 @@ function syncFx() {
   else status('排隊中');
 }
 $('#fit').onclick = resetView;
+$('#tree').addEventListener('wheel', e => {  // 樹是橫向長的：直向滾輪拿來左右捲
+  const t = $('#tree');
+  if (t.scrollHeight <= t.clientHeight && !e.deltaX) { e.preventDefault(); t.scrollLeft += e.deltaY; }
+}, { passive:false });
 $('#undo').onclick = () => goto(parentOf(cur.id));
 const peek = on => { if (root) $('#img').src = '/img/' + (on ? root.id : cur.id) + '.png'; };
 $('#compare').onmousedown = () => peek(true);
