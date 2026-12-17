@@ -25,6 +25,9 @@ MODELS = [  # id, 選單文字, repo, mflux base model, 大小 GB
     ('base-8', '標準 8-bit · 40 步 · 很慢', 'OsaurusAI/Qwen-Image-2.1-mflux-8bit', 'qwen-image-2.1', 18.5),
 ]
 DEFAULT_MODEL = 'turbo-8'
+IMGMODELS = [  # id, 選單文字, repo, 大小 GB
+    ('klein-4b', 'FLUX.2 klein 4B · 約 40 秒', 'black-forest-labs/FLUX.2-klein-4B', 15),
+]
 downloads = {}  # model id → {'state': 'running'|'error', 'error': ...}
 PORT = int(os.environ.get('PORT', 5197))
 TARGET_AREA = 1024 * 1024
@@ -78,11 +81,17 @@ def models_info():
         d = downloads.get(oid, {})
         ocrs.append({'id': oid, 'label': label, 'gb': round(mb / 1000, 2), 'ready': ocr_ready(oid) and d.get('state') != 'running',
                      'downloading': d.get('state') == 'running', 'error': d.get('error'), 'progress': 0})
-    return {'default': DEFAULT_MODEL, 'models': out, 'ocr_default': DEFAULT_OCR, 'ocrs': ocrs}
+    imgs = []
+    for mid, label, repo, gb in IMGMODELS:
+        d = downloads.get(mid, {})
+        imgs.append({'id': mid, 'label': label, 'gb': gb, 'ready': klein_ready() and d.get('state') != 'running',
+                     'downloading': d.get('state') == 'running', 'error': d.get('error'),
+                     'progress': min(1, model_bytes(repo) / (gb * 1e9))})
+    return {'default': DEFAULT_MODEL, 'models': out, 'ocr_default': DEFAULT_OCR, 'ocrs': ocrs, 'img_default': 'klein-4b', 'imgs': imgs}
 
 
 def download(mid):
-    repo = next(m[2] for m in MODELS if m[0] == mid)
+    repo = next(m[2] for m in MODELS + IMGMODELS if m[0] == mid)
     try:
         from huggingface_hub import snapshot_download
         snapshot_download(repo, max_workers=16)
@@ -512,7 +521,7 @@ class H(BaseHTTPRequestHandler):
                 size, boxes = upright(dst, self.headers.get('X-OCR', DEFAULT_OCR))
                 return self.send(200, {'id': iid, 'size': size, 'boxes': boxes})
             if m := re.fullmatch(r'/download/([\w-]+)', self.path):
-                target = download if any(x[0] == m[1] for x in MODELS) else download_ocr if any(x[0] == m[1] for x in OCRS) else None
+                target = download if any(x[0] == m[1] for x in MODELS + IMGMODELS) else download_ocr if any(x[0] == m[1] for x in OCRS) else None
                 if target and downloads.get(m[1], {}).get('state') != 'running':
                     downloads[m[1]] = {'state': 'running'}
                     threading.Thread(target=target, args=(m[1],), daemon=True).start()

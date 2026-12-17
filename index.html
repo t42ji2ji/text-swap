@@ -163,8 +163,10 @@
     <div class="set-b">
       <label for="ocr">文字辨識</label><select id="ocr"></select>
       <div id="ocrDlRow" class="dlrow" hidden><span class="hint"></span><div class="bar"><div></div></div></div>
-      <label for="model">模型</label><select id="model"></select>
+      <label for="model">換字模型</label><select id="model"></select>
       <div id="dlRow" class="dlrow" hidden><span class="hint"></span><div class="bar"><div></div></div></div>
+      <label for="imgModel">換圖模型</label><select id="imgModel"></select>
+      <div id="imgDlRow" class="dlrow" hidden><span class="hint"></span><div class="bar"><div></div></div></div>
       <label for="font">字型</label><select id="font"><option value="auto">自動比對</option></select>
       <label for="strength">修飾</label><select id="strength"><option value="none" selected>無</option><option value="light">輕</option><option value="medium">中</option><option value="strong">重</option></select>
     </div>
@@ -200,6 +202,7 @@ let info = {};
 const pickers = [
   { sel:'#ocr', list:'ocrs', def:'ocr_default', store:'ocr', row:'#ocrDlRow', onPick:() => reocr() },
   { sel:'#model', list:'models', def:'default', store:'model', row:'#dlRow', onPick:() => {} },
+  { sel:'#imgModel', list:'imgs', def:'img_default', store:'imgModel', row:'#imgDlRow', onPick:() => {} },
 ];
 async function loadModels() {
   info = await (await fetch('/models')).json();
@@ -217,7 +220,7 @@ async function loadModels() {
     sel.value = info[p.list].some(m => m.id === keep) ? keep : info[p.def];
     pickerUI(p);
   }
-  if ([...info.models, ...info.ocrs].some(m => m.downloading)) setTimeout(loadModels, 3000);
+  if ([...info.models, ...info.ocrs, ...info.imgs].some(m => m.downloading)) setTimeout(loadModels, 3000);
   if (cur) render();
 }
 const picked = p => info[p.list].find(m => m.id === $(p.sel).value);
@@ -226,8 +229,9 @@ function pickerUI(p) {
   const was = localStorage[p.store];
   localStorage[p.store] = m.id;
   const row = $(p.row);
-  row.hidden = m.ready || !(m.downloading || m.error);
-  row.querySelector('.hint').textContent = m.downloading ? '下載中' + (m.progress ? ' ' + Math.round(m.progress * 100) + '%' : '…') : '下載失敗：' + (m.error || '');
+  row.hidden = m.ready;
+  row.onclick = m.downloading ? null : () => startDl(p, m);
+  row.querySelector('.hint').textContent = !m.downloading && !m.error ? '還沒下載，點這裡下載（' + gbText(m) + '）' : m.downloading ? '下載中' + (m.progress ? ' ' + Math.round(m.progress * 100) + '%' : '…') : '下載失敗：' + (m.error || '');
   row.querySelector('.bar div').style.width = (m.downloading && !m.progress ? 100 : m.progress * 100) + '%';
   if (m.ready && ((was && was !== m.id) || p.pending === m.id)) { p.pending = null; p.onPick(); }
   sumUI();
@@ -240,17 +244,19 @@ function sumUI() {
 $('#setH').onclick = () => $('.settings').classList.toggle('open');
 for (const p of pickers) $(p.sel).onchange = async () => {
   const m = picked(p);
-  if (!m.ready && !m.downloading) {
-    if (!confirm('「' + m.label + '」還沒下載（' + (m.gb >= 1 ? m.gb + 'GB' : Math.round(m.gb * 1000) + 'MB') + '），要現在下載嗎？')) {
-      $(p.sel).value = localStorage[p.store];
-      return;
-    }
-    p.pending = m.id;
-    await fetch('/download/' + m.id, { method:'POST' });
-    return loadModels();
-  }
+  if (!m.ready && !m.downloading) return startDl(p, m);
   pickerUI(p);
 };
+const gbText = m => m.gb >= 1 ? m.gb + 'GB' : Math.round(m.gb * 1000) + 'MB';
+async function startDl(p, m) {
+  if (!confirm('「' + m.label + '」還沒下載（' + gbText(m) + '），要現在下載嗎？')) {
+    $(p.sel).value = localStorage[p.store];
+    return;
+  }
+  p.pending = m.id;
+  await fetch('/download/' + m.id, { method:'POST' });
+  return loadModels();
+}
 const modelReady = () => info.models && picked(pickers[1]).ready;
 const ocrId = () => info.ocrs && picked(pickers[0]).ready ? $('#ocr').value : 'vision';
 async function reocr() {
