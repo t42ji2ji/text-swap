@@ -69,7 +69,11 @@ def ink_mask(rgb, box, pad):
     t = max(t, 25)
     m = np.zeros((H, W), bool)
     m[y0:y1, x0:x1] = dist[y0 - Y0:y1 - Y0, x0 - X0:x1 - X0] > t
-    color = np.median(rgb[m], 0) if m.any() else np.array([0, 0, 0])
+    d_in = dist[y0 - Y0:y1 - Y0, x0 - X0:x1 - X0]
+    core = np.zeros((H, W), bool)  # 筆畫中心：邊緣糊掉的半透明像素不算進字色，不然新字會偏淡
+    if m.any():
+        core[y0:y1, x0:x1] = d_in >= np.percentile(d_in[m[y0:y1, x0:x1]], 70)
+    color = np.median(rgb[m & core], 0) if (m & core).any() else np.median(rgb[m], 0) if m.any() else np.array([0, 0, 0])
     return m, color, bg
 
 
@@ -125,6 +129,50 @@ def score_font(name, old, cells, m):
     return float(np.mean(s)) if s else 0
 
 
+def stroke_width(mask):
+    """筆畫平均粗細（像素）：面積 ÷ 邊長 × 2。寬 w、長 L 的筆畫，面積 wL、邊緣像素約 2L。"""
+    mk = mask.astype(np.uint8)
+    area = int(mk.sum())
+    if area < 10:
+        return None
+    edge = int((mk - cv2.erode(mk, np.ones((3, 3), np.uint8))).sum())
+    return 2 * area / max(edge, 1)
+
+
+def edge_width(alpha, box):
+    """字邊緣的過渡寬度（像素）：半透明像素數 ÷ 邊長。照片的字邊緣是糊的，畫出來的字太銳利會像貼紙。"""
+    x0, y0, x1, y1 = [int(round(v)) for v in box]
+    a = alpha[max(0, y0):y1, max(0, x0):x1]
+    mid = ((a > 0.2) & (a < 0.8)).sum()
+    mk = (a > 0.5).astype(np.uint8)
+    edge = (mk - cv2.erode(mk, np.ones((3, 3), np.uint8))).sum()
+    return mid / edge if edge else None
+
+
+def render_text(size_hw, f, new, xs, top, target_sw, S=4):
+    """把新字畫成 alpha（0–1）。照原字的筆畫粗細加粗或變細：4 倍大畫字→距離場位移→縮回。"""
+    H, W = size_hw
+    big = ImageFont.truetype(f.path, f.size * S, index=f.index)
+    lay = Image.new('L', (W * S, H * S), 0)
+    d = ImageDraw.Draw(lay)
+    for ch, cx in zip(new, xs):
+        d.text(((cx - f.getlength(ch) / 2) * S, top * S), ch, font=big, fill=255)
+    b4 = np.asarray(lay) > 127
+    ys, xs_ = np.nonzero(b4)
+    if not len(ys):
+        return np.zeros((H, W), np.float32)
+    now = stroke_width(np.asarray(lay.resize((W, H), Image.BOX)) > 127)
+    delta = 0 if not (target_sw and now) else float(np.clip((target_sw - now) / 2, -now * 0.4, now * 0.8))
+    if abs(delta) > 0.15:
+        p = int(abs(delta) * S) + 4
+        y0, y1, x0, x1 = max(0, ys.min() - p), ys.max() + p, max(0, xs_.min() - p), xs_.max() + p
+        sub = b4[y0:y1, x0:x1].astype(np.uint8)
+        sdf = cv2.distanceTransform(sub, cv2.DIST_L2, 5) - cv2.distanceTransform(1 - sub, cv2.DIST_L2, 5)
+        b4 = b4.copy()
+        b4[y0:y1, x0:x1] = sdf > -delta * S
+    return np.asarray(Image.fromarray((b4 * 255).astype(np.uint8)).resize((W, H), Image.BOX), np.float32) / 255
+
+
 def build(crop, edits, font_name='auto'):
     """crop: PIL RGB。edits: [{'px': (x0,y0,x1,y1), 'chars': [...], 'old', 'new'}]（crop 座標）。
     回傳 (打底圖 PIL, 遮罩 PIL L, 用的字型名)。"""
@@ -167,18 +215,27 @@ def build(crop, edits, font_name='auto'):
             mid = (centers[0] + centers[-1]) / 2
             xs = [mid + (i - (len(new) - 1) / 2) * pitch for i in range(len(new))]
         erase |= cv2.dilate(m.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=max(1, int(h / 40)))
-        paint.append((f, new, xs, top, tuple(int(v) for v in color)))
+        span_c = float(np.linalg.norm(np.asarray(color, np.float32) - bg)) or 1
+        a_orig = np.clip(np.linalg.norm(rgb.astype(np.float32) - bg, axis=2) / span_c, 0, 1)
+        half = np.zeros((H, W), bool)  # 粗細量在對比一半的地方：糊掉的邊緣不會被算成比較粗
+        bx0, by0, bx1, by1 = [int(round(v)) for v in e['px']]
+        half[by0:by1, bx0:bx1] = a_orig[by0:by1, bx0:bx1] > 0.5
+        paint.append((f, new, xs, top, tuple(int(v) for v in color), stroke_width(half & m) or stroke_width(m), edge_width(a_orig, e['px'])))
     # 抹掉原字
     clean = cv2.inpaint(rgb, erase * 255, max(3, int(np.sqrt(erase.sum()) / 30)), cv2.INPAINT_TELEA)
-    guide = Image.fromarray(clean)
-    d = ImageDraw.Draw(guide)
-    newmask = Image.new('L', guide.size, 0)
-    dm = ImageDraw.Draw(newmask)
-    for f, new, xs, top, color in paint:
-        for ch, cx in zip(new, xs):
-            adv = f.getlength(ch)
-            d.text((cx - adv / 2, top), ch, font=f, fill=color)
-            dm.text((cx - adv / 2, top), ch, font=f, fill=255)
-    nm = np.asarray(newmask) > 0
+    out = clean.astype(np.float32)
+    nm = np.zeros((H, W), bool)
+    for f, new, xs, top, color, sw, ew in paint:
+        a = render_text((H, W), f, new, xs, top, sw)
+        ys, xs_ = np.nonzero(a > 0.5)
+        ew_new = edge_width(a, (xs_.min(), ys.min(), xs_.max() + 1, ys.max() + 1)) if len(ys) else None
+        if ew and ew_new and ew > ew_new + 0.1:  # 原字比較糊：試幾種模糊，挑邊緣寬度最接近的
+            bx = (xs_.min(), ys.min(), xs_.max() + 1, ys.max() + 1)
+            tries = [cv2.GaussianBlur(a, (0, 0), s) for s in np.arange(0.25, 3.01, 0.25)]
+            a = min(tries, key=lambda t: abs((edge_width(t, bx) or 0) - ew))
+        a = a[..., None]
+        out = out * (1 - a) + np.array(color, np.float32) * a
+        nm |= a[..., 0] > 0
+    guide = Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
     span = cv2.dilate((nm | (erase > 0)).astype(np.uint8), np.ones((3, 3), np.uint8), iterations=max(2, int(size * 0.12)))
     return guide, Image.fromarray(span * 255), chosen
