@@ -520,7 +520,8 @@ class H(BaseHTTPRequestHandler):
                 desc = '、'.join(('換圖' + ('：' + e['prompt'] if e.get('prompt') else '')) if e.get('type') == 'image'
                                 else f"{e.get('old') or '…'}→{e['new']}" for e in edits)
                 jobs[jid] = {'state': 'queued', 'id': jid, 'created': time.time(), 'desc': desc, 'src': req['id'],
-                             'src_boxes': req.get('boxes', [])}
+                             'src_boxes': req.get('boxes', []),
+                             'rects': [{k: e[k] for k in ('x', 'y', 'w', 'h')} for e in edits]}  # 合成中動畫畫在哪（重新整理後也找得到）
                 save_jobs()
                 threading.Thread(target=run_job, daemon=True,
                                  args=(jid, os.path.join(WORK, req['id'] + '.png'), edits, model, req.get('ocr', DEFAULT_OCR),

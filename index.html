@@ -508,7 +508,8 @@ void main(){
   }
   function stopNow() { cancelAnimationFrame(raf); raf = 0; cv.style.display = 'none'; }
   return {
-    start(rs) { rects = rs.slice(0, 8); prog = shown = 0; fade = 1; fading = false; cv.style.display = 'block'; cv.width = 0; t0 = performance.now(); cancelAnimationFrame(raf); raf = requestAnimationFrame(frame); },
+    start(rs) { if (!$('#img').complete) $('#img').addEventListener('load', () => cv.width = 0, { once:true });  // 底圖還沒載好：載好再重取貼圖
+      rects = rs.slice(0, 8); prog = shown = 0; fade = 1; fading = false; cv.style.display = 'block'; cv.width = 0; t0 = performance.now(); cancelAnimationFrame(raf); raf = requestAnimationFrame(frame); },
     progress(p) { prog = p; },
     stop(soft) { if (!raf) return; if (soft) { prog = 1; fading = true; } else stopNow(); },
   };
@@ -637,7 +638,7 @@ function syncFx() {
   if (j.state === 'running' && j.step >= j.total / 2 && j.pv_box && pv.dataset.src !== j.id + '/' + j.step) {  // 後半段的中間結果蓋在框上（前半段幾乎全是雜訊）
     pv.dataset.src = j.id + '/' + j.step;
     pv.onload = () => {
-      const [x, y, w, h] = j.pv_box, rs = jobRects[j.id];
+      const [x, y, w, h] = j.pv_box, rs = rects;
       Object.assign(pv.style, { display:'block', left:x*100+'%', top:y*100+'%', width:w*100+'%', height:h*100+'%' });
       if (rs) {  // 只露出框內，框外不蓋雜訊
         const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1' preserveAspectRatio='none'>"
@@ -649,7 +650,8 @@ function syncFx() {
     };
     pv.src = '/preview/' + j.id + '?s=' + j.step;
   }
-  if (fxJob !== j.id && jobRects[j.id]) { fx.start(jobRects[j.id]); fxJob = j.id; }
+  const rects = jobRects[j.id] || j.rects;
+  if (fxJob !== j.id && rects) { fx.start(rects); fxJob = j.id; }
   const t = j.elapsed ? '　' + Math.round(j.elapsed) + ' 秒' : '';
   const ps = j.passes > 1 ? '第 ' + j.pass_no + '/' + j.passes + ' 段　' : '';
   if (j.state === 'running') { bar(j.step / j.total); fx.progress(j.step / j.total); status(ps + '生成 ' + j.step + ' / ' + j.total + t); }
