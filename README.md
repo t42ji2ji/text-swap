@@ -4,6 +4,16 @@
 
 啟動：`swaptext`（~/.local/bin/swaptext → `uv run --project . python3 server.py`），開 http://localhost:5197
 
+指令列（給 AI／腳本用，伺服器沒開會自動啟動，輸出 JSON）：`cli.py`（~/.local/bin/swaptext-cli）
+
+```
+swaptext-cli ocr 圖.png                                  # 字框與像素座標
+swaptext-cli swap 圖.png -o 新.png --text 12.20=12.27     # 舊字可以是一行的一部分
+swaptext-cli swap 圖.png -o 新.png --box 113,581,380,61=星期日 --font auto
+swaptext-cli swap 圖.png -o 新.png --image 600,360,320,320=一顆柳橙
+swaptext-cli fonts                                       # 可用字型、模型
+```
+
 ## 怎麼用
 
 <p>
