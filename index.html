@@ -207,7 +207,8 @@ const pickers = [
 async function loadModels() {
   info = await (await fetch('/models')).json();
   if ($('#font').options.length === 1) for (const f of info.fonts) $('#font').append(new Option(f, f));
-  $('#font').value = localStorage.font || '全字庫正宋'; $('#strength').value = localStorage.mod || 'none';  // 新 key：舊的「中／輕」記憶不沿用，預設改成無
+  const wantFont = localStorage.font || '全字庫正宋';
+  $('#font').value = info.fonts.includes(wantFont) ? wantFont : 'auto';  // 字型還沒下載完（或這台沒有）就先自動比對 $('#strength').value = localStorage.mod || 'none';  // 新 key：舊的「中／輕」記憶不沿用，預設改成無
   for (const p of pickers) {
     const sel = $(p.sel), keep = sel.value || localStorage[p.store] || info[p.def];
     sel.innerHTML = '';

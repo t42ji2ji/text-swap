@@ -570,7 +570,27 @@ class H(BaseHTTPRequestHandler):
         self.send(404, {'error': 'not found'})
 
 
+SUNG = os.path.join(HERE, 'fonts', 'TW-Sung-98_1.ttf')
+
+
+def fetch_sung(dest=SUNG):
+    """預設字型全字庫正宋（政府開放資料，免費）不在就自動下載：整包 63MB，只留正宋一個檔。"""
+    import io, urllib.request, zipfile
+    try:
+        data = urllib.request.urlopen('https://www.cns11643.gov.tw/opendata/Fonts_Sung.zip', timeout=600).read()
+        z = zipfile.ZipFile(io.BytesIO(data))
+        name = next(n for n in z.namelist() if n.endswith('TW-Sung-98_1.ttf'))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        open(dest + '.part', 'wb').write(z.read(name))
+        os.replace(dest + '.part', dest)
+        guide.FONTS = guide._resolve()
+    except Exception as ex:
+        print('全字庫正宋下載失敗：', ex, flush=True)
+
+
 if __name__ == '__main__':
     os.makedirs(WORK, exist_ok=True)
+    if not os.path.exists(SUNG):
+        threading.Thread(target=fetch_sung, daemon=True).start()
     print(f'http://localhost:{PORT}', flush=True)
     ThreadingHTTPServer(('127.0.0.1', PORT), H).serve_forever()
