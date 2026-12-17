@@ -209,11 +209,19 @@ def build(crop, edits, font_name='auto'):
         # 字距：原字中心點的間距；新字數不同時沿用同樣字距
         centers = [((c[0] + c[2]) / 2) for c in cells]
         pitch = float(np.median(np.diff(centers))) if len(centers) > 1 else size * 1.0
-        if len(new) == len(centers):
+        if not e.get('chars') and old:  # 沒有單字框（整行平均切的格子不準，數字、英文寬窄不一）：照字型本身的字寬排，字距從原字量
+            ink0, ink1 = min(c[0] for c in cells), max(c[2] for c in cells)
+            ob = f.getbbox(old)
+            track = ((ink1 - ink0) - (ob[2] - ob[0])) / (len(old) - 1) if len(old) > 1 else 0
+            x = ink0 - ob[0]  # 靠左對齊原字：表格、欄位的字多半靠左
+            xs = []
+            for ch in new:
+                xs.append(x + f.getlength(ch) / 2)
+                x += f.getlength(ch) + track
+        elif len(new) == len(centers):
             xs = centers
         else:
-            mid = (centers[0] + centers[-1]) / 2
-            xs = [mid + (i - (len(new) - 1) / 2) * pitch for i in range(len(new))]
+            xs = [centers[0] + i * pitch for i in range(len(new))]
         erase |= cv2.dilate(m.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=max(1, int(h / 40)))
         span_c = float(np.linalg.norm(np.asarray(color, np.float32) - bg)) or 1
         a_orig = np.clip(np.linalg.norm(rgb.astype(np.float32) - bg, axis=2) / span_c, 0, 1)

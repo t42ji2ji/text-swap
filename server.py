@@ -240,7 +240,7 @@ def plan(W, H, edits):
         old, new = len(e.get('old') or '') or 1, len(e['new']) or 1
         extra = max(0, (new / old - 1) * w / 2)  # 新字比較長時，左右多留位置
         p = h * 0.25
-        boxes.append((x - p - extra, y - p, x + w + p + extra, y + h + p))
+        boxes.append((x - p, y - p, x + w + p + 2 * extra, y + h + p))  # 新字靠左排，多出來的往右長
     ux0, uy0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
     ux1, uy1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
     m = max(96, (uy1 - uy0) * 1.5, min(W, H) * 0.1)  # 留周圍給模型看字體與背景
@@ -432,7 +432,7 @@ def fix_boxes(boxes, texts):
     for e in texts:
         old, new = len(e.get('old') or '') or 1, len(e['new']) or 1
         extra = max(0, (new / old - 1) * e['w'] / 2)
-        ex0, ex1, ey0, ey1 = e['x'] - extra, e['x'] + e['w'] + extra, e['y'], e['y'] + e['h']
+        ex0, ex1, ey0, ey1 = e['x'], e['x'] + e['w'] + 2 * extra, e['y'], e['y'] + e['h']
         out = []
         for b in boxes:
             oy = min(b['y'] + b['h'], ey1) - max(b['y'], ey0)
