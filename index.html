@@ -390,7 +390,7 @@ function openPop(key, b) {
   const ed = edits.get(key);
   $('#imgPrompt').value = ed?.prompt ?? '';
   showRef(ed?.ref ?? null);
-  tab(ed?.type === 'image' ? 'image' : 'text');
+  tab(ed ? (ed.type === 'image' ? 'image' : 'text') : key[0] === 'm' && !b.text ? 'image' : 'text');  // 沒框到字的手動框，預設換圖
   const p = $('#pop'), r = $('#img').getBoundingClientRect(), m = $('main').getBoundingClientRect();
   p.querySelector('.old').textContent = b.text ? '原文（辨識錯可以改）→ 新字' : '手動框：原文可留空';
   $('#oldText').value = edits.get(key)?.old ?? b.text ?? '';
