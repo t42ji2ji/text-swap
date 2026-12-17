@@ -417,13 +417,44 @@ def run_job(jid, src, edits, model, oid, opts):
             base = paste_back(base, crop, jd + '-gen.png', mask, (cx0, cy0))
         rid = uuid.uuid4().hex[:8]
         base.save(os.path.join(WORK, rid + '.png'))
-        j.update(state='done', result=rid, size=[W, H], boxes=ocr(os.path.join(WORK, rid + '.png'), oid))
+        j.update(state='done', result=rid, size=[W, H], boxes=fix_boxes(ocr(os.path.join(WORK, rid + '.png'), oid), texts))
     except Cancelled:
         j.update(state='cancelled')
     except Exception as ex:
         j.update(state='error', error=str(ex))
     j['ended'] = time.time()
     save_jobs()
+
+
+def fix_boxes(boxes, texts):
+    """換完字重新辨識時，OCR 常把新字和旁邊的字黏成一框（「姓名王」「俊文」）。
+    換過字的地方以我們寫進去的字為準：框內的字從辨識結果拿掉，旁邊的字留成自己的框，再補上新字的框。"""
+    for e in texts:
+        old, new = len(e.get('old') or '') or 1, len(e['new']) or 1
+        extra = max(0, (new / old - 1) * e['w'] / 2)
+        ex0, ex1, ey0, ey1 = e['x'] - extra, e['x'] + e['w'] + extra, e['y'], e['y'] + e['h']
+        out = []
+        for b in boxes:
+            oy = min(b['y'] + b['h'], ey1) - max(b['y'], ey0)
+            if min(b['x'] + b['w'], ex1) <= max(b['x'], ex0) or oy < 0.5 * min(b['h'], ey1 - ey0):
+                out.append(b)
+                continue
+            n = len(b['text']) or 1
+            cells = b.get('chars') if len(b.get('chars') or []) == n else \
+                [{'x': b['x'] + i * b['w'] / n, 'y': b['y'], 'w': b['w'] / n, 'h': b['h']} for i in range(n)]
+            run = []
+            for i, c in enumerate(cells + [None]):  # 連續留下來的字合成一框
+                inside = c is not None and ex0 - c['w'] / 4 <= c['x'] + c['w'] / 2 <= ex1 + c['w'] / 4
+                if c is not None and not inside:
+                    run.append((i, c))
+                elif run:
+                    x0 = run[0][1]['x']
+                    out.append({'text': ''.join(b['text'][k] for k, _ in run), 'conf': b.get('conf'), 'x': x0,
+                                'y': b['y'], 'w': run[-1][1]['x'] + run[-1][1]['w'] - x0, 'h': b['h']})
+                    run = []
+        out.append({'text': e['new'], 'conf': None, 'x': ex0, 'y': ey0, 'w': ex1 - ex0, 'h': ey1 - ey0})
+        boxes = out
+    return sorted(boxes, key=lambda b: (round(b['y'] / 0.02), b['x']))
 
 
 def job_view(j):
@@ -453,8 +484,6 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/':
             return self.send(200, open(os.path.join(HERE, 'index.html'), 'rb').read(), 'text/html; charset=utf-8')
-        if (m := re.fullmatch(r'/v/(\w+)', self.path)) and os.path.exists(f := os.path.join(HERE, 'variants', m[1] + '.html')):
-            return self.send(200, open(f, 'rb').read(), 'text/html; charset=utf-8')  # 介面改版的候選，比較完就刪
         if m := re.fullmatch(r'/img/(\w+)\.png', self.path):
             f = os.path.join(WORK, m[1] + '.png')
             if os.path.exists(f):

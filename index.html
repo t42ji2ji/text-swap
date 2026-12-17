@@ -4,88 +4,127 @@
 <meta charset="utf-8">
 <title>換字</title>
 <style>
-  :root { --bg:#17171a; --panel:#202024; --line:#34343a; --fg:#e8e8ea; --dim:#8c8c94; --acc:#ffb020; --ok:#4cc38a; }
+  :root { --bg:#111113; --panel:#18181b; --raise:#222226; --hover:#2a2a2f; --line:#2e2e34; --fg:#ececef; --dim:#8a8a93; --faint:#5c5c64; --acc:#ffb020; --ok:#4cc38a; --err:#ff6b6b; --img:#9b7bff; --r:8px; }
   * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 -apple-system,"PingFang TC",sans-serif; height:100vh; display:flex; }
-  main { flex:1; display:flex; align-items:center; justify-content:center; overflow:hidden; padding:24px; position:relative; }
-  aside { width:300px; background:var(--panel); border-left:1px solid var(--line); padding:16px; display:flex; flex-direction:column; gap:12px; }
-  #drop { border:2px dashed var(--line); border-radius:12px; padding:80px 60px; color:var(--dim); text-align:center; cursor:pointer; }
-  body.dragging:not(:has(#refDrop.over)) #drop, body.dragging:not(:has(#refDrop.over)) #stage { outline:3px solid var(--acc); outline-offset:6px; }
+  [hidden] { display:none !important; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.5 -apple-system,"PingFang TC",sans-serif; height:100vh; display:flex; overflow:hidden; }
+  svg.i { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+  main { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; overflow:hidden; padding:24px; padding-bottom:calc(24px + var(--treeH, 0px)); position:relative; }
+  aside { width:304px; flex:none; background:var(--panel); padding:16px; display:flex; flex-direction:column; gap:16px; min-height:0; }
+  #drop { width:min(480px, 100%); aspect-ratio:4/3; border:1.5px dashed var(--line); border-radius:16px; color:var(--dim); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; cursor:pointer; transition:background .15s, border-color .15s; }
+  #drop:hover { background:var(--panel); border-color:var(--faint); }
+  #drop svg.i { width:32px; height:32px; stroke-width:1.5; color:var(--faint); }
+  #drop b { font-weight:500; color:var(--fg); font-size:14px; }
+  body.dragging:not(:has(#refDrop.over)) #drop, body.dragging:not(:has(#refDrop.over)) #stage { outline:2px solid var(--acc); outline-offset:6px; }
   #stage { position:relative; display:none; user-select:none; transform-origin:0 0; }
   main.panning, main.panning * { cursor:grab !important; }
   #fx { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; display:none; }
-  #loading { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:rgba(23,23,26,.72); color:var(--fg); font-size:15px; z-index:10; }
-  #loading[hidden] { display:none; }
-  .spin { width:34px; height:34px; border:3px solid var(--line); border-top-color:var(--acc); border-radius:50%; animation:spin .8s linear infinite; }
+  #loading { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; background:rgba(17,17,19,.72); color:var(--fg); font-size:14px; z-index:10; }
+  .spin { width:32px; height:32px; border:3px solid var(--raise); border-top-color:var(--acc); border-radius:50%; animation:spin .8s linear infinite; }
   @keyframes spin { to { transform:rotate(360deg); } }
-  #stage img { -webkit-user-drag:none; display:block; max-width:calc(100vw - 360px); max-height:calc(100vh - 48px - var(--treeH, 0px)); }
-  main { padding-bottom:calc(24px + var(--treeH, 0px)); }
-  #tree { position:absolute; left:0; right:0; bottom:0; height:var(--treeH, 0px); overflow:auto; border-top:1px solid var(--line); background:var(--bg); display:none; }
-  #tree .in { position:relative; margin:10px 16px; }
+  #stage img { -webkit-user-drag:none; display:block; border-radius:2px; max-width:calc(100vw - 368px); max-height:calc(100vh - 48px - var(--treeH, 0px)); }
+  /* 畫布底部：版本樹＋其他工作 */
+  .dock { position:absolute; left:0; right:0; bottom:0; display:flex; align-items:flex-end; z-index:2; pointer-events:none; }
+  .dock > * { pointer-events:auto; }
+  #tree { flex:1; min-width:0; height:var(--treeH, 0px); overflow:auto; background:var(--panel); display:none; }
+  #tree .in { position:relative; margin:12px 16px; }
   #tree svg { position:absolute; left:0; top:0; pointer-events:none; overflow:visible; }
   #tree .node { position:absolute; width:112px; cursor:pointer; }
-  #tree .node .th { width:112px; height:72px; background:#111 center/contain no-repeat; border:2px solid var(--line); border-radius:6px; position:relative; overflow:hidden; }
-  #tree .node:hover .th { border-color:var(--dim); }
-  #tree .node.cur .th { border-color:var(--acc); }
-  #tree .node.pending .th { opacity:.55; }
+  #tree .node .th { width:112px; height:72px; background:#0b0b0c center/contain no-repeat; border-radius:6px; position:relative; overflow:hidden; box-shadow:0 0 0 1px var(--line); transition:box-shadow .15s; }
+  #tree .node:hover .th { box-shadow:0 0 0 1px var(--faint); }
+  #tree .node.cur .th { box-shadow:0 0 0 2px var(--acc); }
+  #tree .node.pending .th { opacity:.6; }
   #tree .node.failed .th { opacity:.3; }
-  #tree .node .pg { position:absolute; left:0; bottom:0; height:4px; background:var(--acc); transition:width .4s; }
-  #tree .node .lb { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
+  #tree .node.failed .lb { color:var(--err); }
+  #tree .node .pg { position:absolute; left:0; bottom:0; height:3px; background:var(--acc); transition:width .4s; }
+  #tree .node .lb { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:4px; }
   #tree .node.cur .lb { color:var(--fg); }
-  #tree .node .x { position:absolute; right:3px; top:3px; padding:0 6px; font-size:11px; line-height:16px; }
-  .box { position:absolute; border:1.5px solid rgba(255,176,32,.55); border-radius:3px; cursor:pointer; }
-  .box:hover { background:rgba(255,176,32,.15); border-color:var(--acc); }
-  .box.edited { border-color:var(--ok); background:rgba(76,195,138,.18); }
-  .box .tag { position:absolute; left:0; top:100%; margin-top:2px; background:var(--ok); color:#000; font-size:12px; padding:0 5px; border-radius:3px; white-space:nowrap; }
-  #draft { position:absolute; border:1.5px dashed var(--acc); display:none; pointer-events:none; }
-  #pop { position:absolute; display:none; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; width:280px; z-index:5; box-shadow:0 8px 24px #0008; }
-  .tabs { display:flex; gap:4px; margin-bottom:8px; }
-  .tabs button { flex:1; padding:4px; }
-  .tabs button.on { background:var(--acc); color:#000; border-color:var(--acc); }
-  #refDrop { margin-top:6px; border:1px dashed var(--line); border-radius:6px; padding:10px; color:var(--dim); font-size:12px; text-align:center; cursor:pointer; min-height:44px; display:flex; align-items:center; justify-content:center; gap:8px; }
-  #refDrop.over { border-color:var(--acc); }
-  #refDrop img { max-height:60px; max-width:120px; border-radius:4px; }
-  .box.image { border-color:#9b7bff; background:rgba(155,123,255,.18); }
-  .box.image .tag { background:#9b7bff; }
-  #pop .old { color:var(--dim); font-size:12px; margin-bottom:6px; word-break:break-all; }
-  input[type=text] { width:100%; background:#111; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:7px 9px; font-size:15px; }
-  input[type=text]:focus { outline:none; border-color:var(--acc); }
-  .row { display:flex; gap:6px; margin-top:8px; }
-  button { background:#2c2c32; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 12px; font-size:13px; cursor:pointer; }
-  button.primary { background:var(--acc); color:#000; border-color:var(--acc); font-weight:600; }
-  button:disabled { opacity:.4; cursor:default; }
-  h2 { font-size:12px; font-weight:600; color:var(--dim); margin:0; text-transform:uppercase; letter-spacing:.05em; }
-  #found { list-style:none; margin:0; padding:0; max-height:28vh; overflow:auto; display:flex; flex-direction:column; gap:2px; }
-  #found li { padding:3px 8px; border-radius:4px; cursor:pointer; font-size:13px; display:flex; gap:8px; }
-  #found li:hover, #found li.hl { background:#2c2c32; }
-  #found li .c { color:var(--dim); font-size:11px; margin-left:auto; font-variant-numeric:tabular-nums; }
-  #found li.done { color:var(--ok); }
-  .box.hl { border-color:#fff; background:rgba(255,255,255,.2); }
-  #edits { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; overflow:auto; }
-  #edits li { background:#111; border-radius:6px; padding:6px 8px; display:grid; grid-template-columns:1fr auto; gap:2px 8px; }
-  #edits .o { color:var(--dim); text-decoration:line-through; font-size:12px; }
-  #edits .n { color:var(--ok); }
-  #edits .x { grid-row:span 2; align-self:center; background:none; border:none; color:var(--dim); padding:2px 6px; }
-  select { width:100%; background:#111; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font-size:13px; }
-  .dlrow { display:flex; flex-direction:column; gap:6px; }
-  .bar { height:6px; background:#111; border-radius:3px; overflow:hidden; }
-  .bar div { height:100%; width:0; background:var(--acc); transition:width .4s; }
-  #jobs { list-style:none; margin:0; padding:0; max-height:22vh; overflow:auto; display:flex; flex-direction:column; gap:2px; }
-  #jobs li { padding:3px 8px; border-radius:4px; font-size:12px; display:flex; gap:8px; align-items:center; }
-  #jobs li { cursor:pointer; }
-  #jobs li:hover { background:#2c2c32; }
+  #tree .node .x { position:absolute; right:4px; top:4px; padding:0 6px; font-size:11px; line-height:16px; background:rgba(0,0,0,.6); }
+  .jobsp { width:256px; flex:none; margin-left:auto; height:var(--treeH, auto); max-height:var(--treeH, 40vh); display:flex; flex-direction:column; background:var(--panel); border-left:1px solid var(--bg); padding:8px 8px 8px 8px; }
+  .jobsp:has(#jobsH[hidden]) { display:none; }
+  #jobsH { padding:0 8px 4px; }
+  #jobs { list-style:none; margin:0; padding:0; flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:2px; }
+  #jobs li { padding:4px 8px; border-radius:6px; font-size:12px; display:flex; gap:8px; align-items:center; cursor:pointer; }
+  #jobs li.intree { box-shadow:inset 2px 0 0 var(--acc); }  /* 目前這棵版本樹的工作 */
+  #jobs li:hover { background:var(--raise); }
   #jobs .d { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #jobs .s { color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
   #jobs li.active .s { color:var(--acc); }
-  #jobs li.error .s { color:#ff6b6b; }
-  #jobs button { padding:1px 8px; font-size:12px; }
-  #bar { height:6px; background:#111; border-radius:3px; overflow:hidden; }
-  #bar div { height:100%; width:0; background:var(--acc); transition:width .4s; }
-  #status { color:var(--dim); font-size:12px; font-variant-numeric:tabular-nums; min-height:18px; }
-  #status.err { color:#ff6b6b; white-space:pre-wrap; max-height:200px; overflow:auto; }
-  .spacer { flex:1; }
-  a.dl { color:var(--acc); }
+  #jobs li.error .s { color:var(--err); }
+  #jobs button { padding:0 8px; font-size:12px; height:20px; }
+  /* 圖上的框 */
+  .box { position:absolute; border:1.5px solid rgba(255,176,32,.55); border-radius:3px; cursor:pointer; }
+  .box:hover { background:rgba(255,176,32,.15); border-color:var(--acc); }
+  .box.edited { border-color:var(--ok); background:rgba(76,195,138,.18); }
+  .box .tag { position:absolute; left:0; top:100%; margin-top:2px; background:var(--ok); color:#000; font-size:12px; padding:0 6px; border-radius:4px; white-space:nowrap; }
+  .box.image { border-color:var(--img); background:rgba(155,123,255,.18); }
+  .box.image .tag { background:var(--img); }
+  .box.hl { border-color:#fff; background:rgba(255,255,255,.2); }
+  #draft { position:absolute; border:1.5px dashed var(--acc); display:none; pointer-events:none; }
+  /* 編輯小視窗 */
+  #pop { position:absolute; display:none; background:var(--raise); border-radius:12px; padding:12px; width:280px; z-index:5; box-shadow:0 0 0 1px var(--line), 0 16px 40px rgba(0,0,0,.55); }
+  .tabs { display:flex; gap:2px; padding:2px; margin-bottom:12px; background:var(--bg); border-radius:var(--r); }
+  .tabs button { flex:1; height:28px; padding:0; background:none; color:var(--dim); }
+  .tabs button.on { background:var(--hover); color:var(--fg); }
+  #pop .old { color:var(--dim); font-size:12px; margin-bottom:8px; word-break:break-all; }
+  #refDrop { margin-top:8px; border:1px dashed var(--line); border-radius:var(--r); padding:8px; color:var(--dim); font-size:12px; text-align:center; cursor:pointer; min-height:48px; display:flex; align-items:center; justify-content:center; gap:8px; }
+  #refDrop.over { border-color:var(--acc); }
+  #refDrop img { max-height:60px; max-width:120px; border-radius:4px; }
+  input[type=text] { width:100%; height:36px; background:var(--bg); color:var(--fg); border:1px solid transparent; border-radius:var(--r); padding:0 10px; font-size:15px; font-family:inherit; }
+  input[type=text]:focus { outline:none; border-color:var(--acc); }
+  .row { display:flex; gap:8px; margin-top:12px; }
+  /* 控制項 */
+  button { background:var(--raise); color:var(--fg); border:none; border-radius:var(--r); height:32px; padding:0 12px; font:inherit; font-size:13px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:8px; }
+  button:hover:not(:disabled) { background:var(--hover); }
+  button.primary { background:var(--acc); color:#000; font-weight:600; }
+  button.primary:hover:not(:disabled) { background:#ffc14d; }
+  button:disabled { opacity:.35; cursor:default; }
+  #pop button { height:30px; }
+  select { width:100%; min-width:0; height:32px; background:var(--raise); color:var(--fg); border:none; border-radius:var(--r); padding:0 8px; font:inherit; font-size:13px; }
+  select:focus { outline:1px solid var(--faint); }
+  h2 { font-size:11px; font-weight:600; color:var(--dim); margin:0; letter-spacing:.04em; }
   .hint { color:var(--dim); font-size:12px; }
+  .spacer { flex:1; }
+  .openf { flex:none; width:100%; height:36px; justify-content:flex-start; }
+  /* 設定（預設收起，模型下載中自動展開） */
+  .settings { background:var(--raise); border-radius:10px; flex:none; box-shadow:0 0 0 1px var(--line); }  /* 和下面的清單分開；不被清單擠扁 */
+  .settings select { background:var(--bg); }
+  .lh { flex:none; margin:0; color:var(--dim); font-size:12px; font-weight:600; padding:0 4px; }
+  .set-h { width:100%; height:36px; background:none; padding:0 12px; justify-content:flex-start; gap:12px; }
+  .set-h:hover:not(:disabled) { background:none; }
+  .set-h > span:first-child { color:var(--dim); font-size:12px; font-weight:600; }
+  .sum { flex:1; min-width:0; text-align:right; color:var(--faint); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .set-h svg.i { color:var(--dim); transition:transform .15s; }
+  .settings.open .set-h svg.i { transform:rotate(180deg); }
+  .set-b { display:none; grid-template-columns:64px 1fr; gap:8px 8px; align-items:center; padding:0 12px 12px; }
+  .settings.open .set-b, .settings:has(.dlrow:not([hidden])) .set-b { display:grid; }
+  .settings.open .sum { visibility:hidden; }
+  .set-b label { color:var(--dim); font-size:12px; }
+  .dlrow { grid-column:2; display:flex; flex-direction:column; gap:4px; }
+  .dlrow .hint { font-variant-numeric:tabular-nums; }
+  .bar, #bar { height:4px; background:var(--raise); border-radius:2px; overflow:hidden; flex:none; }
+  .bar div, #bar div { height:100%; width:0; background:var(--acc); transition:width .4s; }
+  /* 辨識結果／要改的地方 */
+  .pane { flex:1; min-height:0; overflow:auto; margin:0 -8px; padding:0 8px; }
+  #found { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:2px; }
+  #found li { padding:6px 8px; border-radius:6px; cursor:pointer; display:flex; gap:8px; }
+  #found li:hover, #found li.hl { background:var(--raise); }
+  #found li .c { color:var(--faint); font-size:11px; margin-left:auto; font-variant-numeric:tabular-nums; }
+  #found li.done { display:grid; grid-template-columns:1fr auto; gap:2px 8px; background:var(--raise); padding:6px 4px 6px 8px; }
+  #found li.done .t { color:var(--dim); text-decoration:line-through; font-size:12px; word-break:break-all; }
+  #found li .nw { color:var(--ok); word-break:break-all; }
+  #found li .x { grid-row:1 / span 2; grid-column:2; align-self:center; background:none; color:var(--dim); height:28px; padding:0 8px; }
+  /* 底部：進度、狀態、生成 */
+  .foot { display:flex; flex-direction:column; gap:8px; flex:none; }
+  #status { color:var(--fg); font-size:12px; font-variant-numeric:tabular-nums; min-height:18px; }
+  #status:empty { min-height:0; }
+  #status.err { color:var(--err); background:rgba(255,107,107,.1); border-radius:var(--r); padding:8px 12px; white-space:pre-wrap; max-height:160px; overflow:auto; }
+  #go { width:100%; height:40px; font-size:14px; }
+  .tools { display:flex; gap:4px; }
+  .ib { width:32px; height:32px; padding:0; background:none; color:var(--dim); border-radius:var(--r); display:inline-flex; align-items:center; justify-content:center; }
+  .ib:hover:not(:disabled) { background:var(--raise); color:var(--fg); }
+  a.dl { color:var(--acc); cursor:pointer; }
+  a.dl:hover { background:var(--raise); color:var(--acc); }
   #stage #pv { position:absolute; display:none; pointer-events:none; max-width:none; max-height:none; }  /* 生成中的中間結果 */
   #fit { position:absolute; right:16px; bottom:calc(var(--treeH, 0px) + 16px); z-index:4; width:32px; height:32px; padding:0; display:flex; align-items:center; justify-content:center; border-radius:8px; }
   #fit[hidden] { display:none; }
@@ -93,9 +132,12 @@
 </head>
 <body>
 <main>
-  <div id="drop">拖圖片進來<br><span class="hint">JPG / PNG / HEIC</span></div>
+  <div id="drop"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg><b>開啟圖片</b><span class="hint">JPG · PNG · HEIC</span></div>
   <div id="stage"><img id="img" draggable="false"><img id="pv" draggable="false"><canvas id="fx"></canvas><div id="draft"></div></div>
-  <div id="tree"><div class="in"><svg></svg></div></div>
+  <div class="dock">
+    <div id="tree"><div class="in"><svg></svg></div></div>
+    <div class="jobsp"><h2 id="jobsH" hidden>工作</h2><ul id="jobs"></ul></div>
+  </div>
   <button id="fit" title="回正" aria-label="回正" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
   <div id="loading" hidden><div class="spin"></div><span></span></div>
   <div id="pop">
@@ -103,11 +145,11 @@
     <div id="tabText">
     <div class="old"></div>
     <input type="text" id="oldText" placeholder="原文（辨識錯可以改）">
-    <input type="text" id="newText" placeholder="新字" style="margin-top:6px">
+    <input type="text" id="newText" placeholder="新字" style="margin-top:8px">
     </div>
     <div id="tabImage" hidden>
     <input type="text" id="imgPrompt" placeholder="換成什麼（例：一盆綠色植物）">
-    <div id="refDrop">參考圖：拖進來或點這裡（可不放）</div>
+    <div id="refDrop">參考圖（選填）</div>
     <input type="file" id="refFile" accept="image/*,.heic,.heif" hidden>
     </div>
     <div class="row"><button class="primary" id="ok">確定</button><button id="cancel">取消</button><span class="spacer"></span><button id="del">不改</button></div>
@@ -115,27 +157,33 @@
   <input type="file" id="file" accept="image/*,.heic,.heif" hidden>
 </main>
 <aside>
-  <button id="open">開啟圖片…</button>
-  <h2>文字辨識</h2>
-  <select id="ocr"></select>
-  <div id="ocrDlRow" class="dlrow" hidden><span class="hint"></span><div class="bar"><div></div></div></div>
-  <h2>換字模型</h2>
-  <select id="model"></select>
-  <div id="dlRow" class="dlrow" hidden><span class="hint"></span><div class="bar"><div></div></div></div>
-  <h2>字型</h2>
-  <div class="row" style="margin-top:0"><select id="font"><option value="auto">自動比對</option></select><select id="strength"><option value="none">不修飾</option><option value="light">修飾 輕</option><option value="medium" selected>修飾 中</option><option value="strong">修飾 重</option></select></div>
-  <h2>辨識結果</h2>
-  <ul id="found"></ul>
-  <h2>要改的地方</h2>
-  <ul id="edits"></ul>
-  <div class="hint" id="empty">點圖上的框填新字；沒框到的字，在圖上拖曳畫框。</div>
-  <h2 id="jobsH" hidden>工作</h2>
-  <ul id="jobs"></ul>
-  <div class="spacer"></div>
-  <div id="bar"><div></div></div>
-  <div id="status"></div>
-  <button class="primary" id="go" disabled>開始生成</button>
-  <div class="row"><button id="undo" disabled>上一步</button><button id="compare" disabled>按住看原圖</button><span class="spacer"></span><a class="dl" id="dl" hidden>下載</a></div>
+  <button id="open" class="openf"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>開啟圖片</button>
+  <section class="settings">
+    <button class="set-h" id="setH" type="button"><span>設定</span><span class="sum" id="sum"></span><svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    <div class="set-b">
+      <label for="ocr">文字辨識</label><select id="ocr"></select>
+      <div id="ocrDlRow" class="dlrow" hidden><span class="hint"></span><div class="bar"><div></div></div></div>
+      <label for="model">模型</label><select id="model"></select>
+      <div id="dlRow" class="dlrow" hidden><span class="hint"></span><div class="bar"><div></div></div></div>
+      <label for="font">字型</label><select id="font"><option value="auto">自動比對</option></select>
+      <label for="strength">修飾</label><select id="strength"><option value="none">無</option><option value="light">輕</option><option value="medium" selected>中</option><option value="strong">重</option></select>
+    </div>
+  </section>
+  <h2 class="lh">辨識結果</h2>
+  <div class="pane">
+    <ul id="found"></ul>
+  </div>
+  <div class="foot">
+    <div id="bar"><div></div></div>
+    <div id="status"></div>
+    <button class="primary" id="go" disabled>開始生成</button>
+    <div class="tools">
+      <button class="ib" id="undo" disabled title="上一步" aria-label="上一步"><svg class="i" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+      <button class="ib" id="compare" disabled title="按住看原圖" aria-label="按住看原圖"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg></button>
+      <span class="spacer"></span>
+      <a class="dl ib" id="dl" hidden title="下載" aria-label="下載"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></a>
+    </div>
+  </div>
 </aside>
 <script>
 const $ = s => document.querySelector(s);
@@ -182,7 +230,14 @@ function pickerUI(p) {
   row.querySelector('.hint').textContent = m.downloading ? '下載中' + (m.progress ? ' ' + Math.round(m.progress * 100) + '%' : '…') : '下載失敗：' + (m.error || '');
   row.querySelector('.bar div').style.width = (m.downloading && !m.progress ? 100 : m.progress * 100) + '%';
   if (m.ready && ((was && was !== m.id) || p.pending === m.id)) { p.pending = null; p.onPick(); }
+  sumUI();
 }
+// 設定收起時的一行摘要
+function sumUI() {
+  const o = s => ($(s).selectedOptions[0]?.textContent || '').replace(/（.*$/, '');
+  $('#sum').textContent = [o('#model'), o('#font'), '修飾' + o('#strength')].join(' · ');
+}
+$('#setH').onclick = () => $('.settings').classList.toggle('open');
 for (const p of pickers) $(p.sel).onchange = async () => {
   const m = picked(p);
   if (!m.ready && !m.downloading) {
@@ -239,7 +294,7 @@ async function upload(f) {
   root = { id:j.id, size:j.size, boxes:j.boxes, name:fileName }; localStorage.root = JSON.stringify(root); edits.clear();
   resetView();
   show(j);
-  status(j.boxes.length ? '' : '沒偵測到字，可以在圖上拖曳畫框');
+  status(j.boxes.length ? '' : '沒偵測到字');
   } finally { loading(null); }
 }
 
@@ -305,30 +360,26 @@ function render() {
     el.onclick = e => { e.stopPropagation(); openPop(b.key, b); };
     $('#stage').append(el);
   }
+  // 辨識結果和要改的地方同一份清單：改過的劃掉原文、下面寫新的
   const fl = $('#found'); fl.innerHTML = '';
-  cur.boxes.forEach((b, i) => {
-    const key = 'd' + i, li = document.createElement('li');
-    li.dataset.key = key;
-    li.className = edits.has(key) ? 'done' : '';
-    li.innerHTML = '<span class="t"></span>' + (b.conf != null ? '<span class="c">' + Math.round(b.conf * 100) + '%</span>' : '');
-    li.querySelector('.t').textContent = b.text;
-    const box = () => document.querySelector('.box[data-key="' + key + '"]');
+  const rows = [...cur.boxes.map((b, i) => ({ ...b, key:'d' + i })), ...[...edits.entries()].filter(([k]) => k[0] === 'm').map(([k, e]) => ({ ...e, text:e.old ?? e.text, key:k }))];
+  for (const b of rows) {
+    const e = edits.get(b.key), li = document.createElement('li');
+    li.dataset.key = b.key;
+    li.className = e ? 'done' : '';
+    li.innerHTML = '<span class="t"></span>' + (e ? '<button class="x">×</button><span class="nw"></span>' : b.conf != null ? '<span class="c">' + Math.round(b.conf * 100) + '%</span>' : '');
+    li.querySelector('.t').textContent = b.text || '（框選區域）';
+    if (e) {
+      li.querySelector('.nw').textContent = e.type === 'image' ? '換圖' + (e.prompt ? '：' + e.prompt : '') + (e.ref ? '＋參考圖' : '') : e.new;
+      li.querySelector('.x').onclick = ev => { ev.stopPropagation(); edits.delete(b.key); render(); };
+    }
+    const box = () => document.querySelector('.box[data-key="' + b.key + '"]');
     li.onmouseenter = () => box()?.classList.add('hl');
     li.onmouseleave = () => box()?.classList.remove('hl');
-    li.onclick = () => openPop(key, { ...b, key });
+    li.onclick = () => openPop(b.key, b);
     fl.append(li);
-  });
-  if (!cur.boxes.length) fl.innerHTML = '<li class="hint">沒有辨識到字</li>';
-  const ul = $('#edits'); ul.innerHTML = '';
-  for (const [k, e] of edits) {
-    const li = document.createElement('li');
-    li.innerHTML = '<span class="o"></span><button class="x">×</button><span class="n"></span>';
-    li.querySelector('.o').textContent = e.type === 'image' ? '（換圖）' : e.old || '（手動框）';
-    li.querySelector('.n').textContent = e.type === 'image' ? (e.prompt || '') + (e.ref ? (e.prompt ? '＋' : '') + '參考圖' : '') : e.new;
-    li.querySelector('.x').onclick = () => { edits.delete(k); render(); };
-    ul.append(li);
   }
-  $('#empty').style.display = edits.size ? 'none' : '';
+  if (!rows.length) fl.innerHTML = '<li class="hint">沒有辨識到字</li>';
   $('#go').disabled = !edits.size || !modelReady();
 }
 
@@ -375,7 +426,7 @@ function tab(name) {
 document.querySelectorAll('.tabs button').forEach(x => x.onclick = () => tab(x.dataset.tab));
 function showRef(id) {
   ref = id;
-  $('#refDrop').innerHTML = id ? '<img src="/img/' + id + '.png"><span>換一張</span>' : '參考圖：拖進來或點這裡（可不放）';
+  $('#refDrop').innerHTML = id ? '<img src="/img/' + id + '.png"><span>換一張</span>' : '參考圖（選填）';
 }
 async function uploadRef(f) {
   $('#refDrop').textContent = '讀取中…';
@@ -540,12 +591,14 @@ async function loadJobs() {
   }
   if (cur) navUI();
   renderTree(); syncFx();
-  $('#jobsH').hidden = !list.length;
+  const mine = new Set(root ? [root.id] : []);  // 目前這棵版本樹的工作，列表上標出來
+  for (let grew = true; grew;) { grew = false; for (const j of list) if (mine.has(j.src) && j.result && !mine.has(j.result)) { mine.add(j.result); grew = true; } }
+  $('#jobsH').hidden = !list.length; $('#jobsH').textContent = '工作　' + list.length;  // 全部常駐，點了就切過去
   const ul = $('#jobs'); ul.innerHTML = '';
   for (const j of list) {
     const active = ['queued', 'waiting', 'loading', 'running'].includes(j.state);
     const li = document.createElement('li');
-    li.className = active ? 'active' : j.state;
+    li.className = (active ? 'active' : j.state) + (mine.has(j.src) ? ' intree' : '');
     li.innerHTML = '<span class="d"></span><span class="s"></span>';
     li.querySelector('.d').textContent = j.desc || j.id;
     li.querySelector('.d').title = j.state === 'error' ? j.error : j.desc || '';
@@ -670,6 +723,7 @@ $('#compare').onmouseup = $('#compare').onmouseleave = () => peek(false);
 
 $('#font').onchange = () => localStorage.font = $('#font').value;
 $('#strength').onchange = () => localStorage.strength = $('#strength').value;
+$('#font').addEventListener('change', sumUI); $('#strength').addEventListener('change', sumUI);
 loadModels();
 if (localStorage.root) { root = JSON.parse(localStorage.root); fileName = root.name || 'image'; resetView(); show(root); }
 function status(t, err) { $('#status').textContent = t || ''; $('#status').className = err ? 'err' : ''; }
