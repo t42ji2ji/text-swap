@@ -1,6 +1,7 @@
 """照原字大小打底：量原字的位置、大小、顏色，抹掉原字，用最像的字型把新字畫在同一個位置。
 之後只讓生圖模型做輕度修飾（--strength），大小和位置就不會跑掉。"""
 import glob
+import os
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -10,6 +11,9 @@ FONT_SPECS = [  # 選單名稱, 檔案 glob, face 名稱（family, style）
     ('明體', '/System/Library/Fonts/Songti.ttc', ('Songti TC', 'Regular')),
     ('明體 細', '/System/Library/Fonts/Songti.ttc', ('Songti TC', 'Light')),
     ('明體 粗', '/System/Library/Fonts/Songti.ttc', ('Songti TC', 'Bold')),
+    ('新細明體', os.path.expanduser('~/Library/Fonts/*ingliu*.tt?'), ('PMingLiU', 'Regular')),  # 微軟字型，從 Windows／Office 複製來才有
+    ('新細明體', '/Library/Fonts/*ingliu*.tt?', ('PMingLiU', 'Regular')),
+    ('全字庫正宋', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts', 'TW-Sung-98_1.ttf'), None),  # 政府公文明體，最接近新細明體的免費字型
     ('儷宋', _A + 'LiSongPro.ttf', None),
     ('黑體', '/System/Library/Fonts/STHeiti Medium.ttc', ('Heiti TC', 'Medium')),
     ('黑體 細', '/System/Library/Fonts/STHeiti Light.ttc', ('Heiti TC', 'Light')),
