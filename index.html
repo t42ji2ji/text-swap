@@ -166,7 +166,7 @@
       <label for="model">模型</label><select id="model"></select>
       <div id="dlRow" class="dlrow" hidden><span class="hint"></span><div class="bar"><div></div></div></div>
       <label for="font">字型</label><select id="font"><option value="auto">自動比對</option></select>
-      <label for="strength">修飾</label><select id="strength"><option value="none">無</option><option value="light">輕</option><option value="medium" selected>中</option><option value="strong">重</option></select>
+      <label for="strength">修飾</label><select id="strength"><option value="none" selected>無</option><option value="light">輕</option><option value="medium">中</option><option value="strong">重</option></select>
     </div>
   </section>
   <h2 class="lh">辨識結果</h2>
@@ -204,7 +204,7 @@ const pickers = [
 async function loadModels() {
   info = await (await fetch('/models')).json();
   if ($('#font').options.length === 1) for (const f of info.fonts) $('#font').append(new Option(f, f));
-  $('#font').value = localStorage.font || 'auto'; $('#strength').value = localStorage.strength || 'medium';
+  $('#font').value = localStorage.font || 'auto'; $('#strength').value = localStorage.mod || 'none';  // 新 key：舊的「中／輕」記憶不沿用，預設改成無
   for (const p of pickers) {
     const sel = $(p.sel), keep = sel.value || localStorage[p.store] || info[p.def];
     sel.innerHTML = '';
@@ -722,7 +722,7 @@ $('#compare').onmousedown = () => peek(true);
 $('#compare').onmouseup = $('#compare').onmouseleave = () => peek(false);
 
 $('#font').onchange = () => localStorage.font = $('#font').value;
-$('#strength').onchange = () => localStorage.strength = $('#strength').value;
+$('#strength').onchange = () => localStorage.mod = $('#strength').value;
 $('#font').addEventListener('change', sumUI); $('#strength').addEventListener('change', sumUI);
 loadModels();
 if (localStorage.root) { root = JSON.parse(localStorage.root); fileName = root.name || 'image'; resetView(); show(root); }
