@@ -24,7 +24,7 @@ MODELS = [  # id, 選單文字, repo, mflux base model, 大小 GB
     ('base-4', '標準 4-bit · 40 步 · 很慢', 'OsaurusAI/Qwen-Image-2.1-mflux-4bit', 'qwen-image-2.1', 10.6),
     ('base-8', '標準 8-bit · 40 步 · 很慢', 'OsaurusAI/Qwen-Image-2.1-mflux-8bit', 'qwen-image-2.1', 18.5),
 ]
-DEFAULT_MODEL = 'turbo-8'
+DEFAULT_MODEL = 'turbo-4'
 IMGMODELS = [  # id, 選單文字, repo, 大小 GB
     ('klein-4b', 'FLUX.2 klein 4B · 約 40 秒', 'black-forest-labs/FLUX.2-klein-4B', 15),
 ]
